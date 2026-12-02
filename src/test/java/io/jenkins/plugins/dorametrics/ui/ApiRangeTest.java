@@ -93,6 +93,30 @@ class ApiRangeTest {
     }
 
     @Test
+    void eachDayCarriesItsAverageDurationAsTheRankingsShowIt() throws Exception {
+        j.createFreeStyleProject("app");
+        // averages 1175999.5 ms, which the rankings cut to 19m 35s
+        store.insertBuild("app", 1, at("2026-03-10T09:00:00Z"), 1_100_000, "SUCCESS", "SCM", "main");
+        store.insertBuild("app", 2, at("2026-03-10T10:00:00Z"), 1_251_999, "SUCCESS", "SCM", "main");
+        store.insertBuild("app", 3, at("2026-03-12T10:00:00Z"), 972_000, "SUCCESS", "SCM", "main");
+        store.insertBuild("app", 4, at("2026-03-13T10:00:00Z"), 45_000, "SUCCESS", "SCM", "main");
+        store.insertBuild("app", 5, at("2026-03-14T10:00:00Z"), 150 * MIN, "SUCCESS", "SCM", "main");
+
+        JSONArray days = get("dora-api/trends?from=2026-03-10&to=2026-03-14&tz=UTC").getJSONArray("trends");
+        assertEquals(1_175_999.5, days.getJSONObject(0).getDouble("avg_duration_ms"), 0.001);
+        assertEquals("19m 35s", days.getJSONObject(0).getString("avg_duration"));
+        assertEquals(0, days.getJSONObject(1).getInt("total_builds"));
+        assertEquals(0, days.getJSONObject(1).getDouble("avg_duration_ms"), "still zero ms on a day without builds");
+        assertInstanceOf(net.sf.json.JSONNull.class, days.getJSONObject(1).get("avg_duration"), "but no text");
+        assertEquals("16m 12s", days.getJSONObject(2).getString("avg_duration"));
+        assertEquals("45s", days.getJSONObject(3).getString("avg_duration"));
+        assertEquals("2.5h", days.getJSONObject(4).getString("avg_duration"));
+
+        JSONObject ranked = get("dora-api/pipelines?from=2026-03-10&to=2026-03-10&tz=UTC").getJSONArray("slowest").getJSONObject(0);
+        assertEquals(ranked.getString("value"), days.getJSONObject(0).getString("avg_duration"));
+    }
+
+    @Test
     void aDayWithoutDeploymentsHasNoRates() throws Exception {
         JSONObject day = get("dora-api/trends?from=2026-03-10&to=2026-03-10&tz=UTC").getJSONArray("trends").getJSONObject(0);
         assertEquals(0, day.getInt("deployments"));

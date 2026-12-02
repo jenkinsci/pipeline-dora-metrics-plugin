@@ -71,7 +71,7 @@
                         <l:card title="Builds by Day">
                             <canvas id="chart-builds" role="img" aria-label="Successful and failed builds by day over the selected period"></canvas>
                         </l:card>
-                        <l:card title="Average Build Duration (seconds)">
+                        <l:card title="Average Build Duration">
                             <canvas id="chart-duration" role="img" aria-label="Average build duration by day over the selected period"></canvas>
                         </l:card>
                     </div>
@@ -168,7 +168,7 @@
                     <pre class="dora-api-docs">GET /dora-api/overview?days=30           All 4 DORA metrics
 GET /dora-api/pipelines?days=30&amp;limit=10  Pipeline rankings
 GET /dora-api/stages?days=30&amp;limit=10     Stage rankings
-GET /dora-api/trends?days=90&amp;job=my-pipe  Daily builds and DORA metrics
+GET /dora-api/trends?days=90&amp;job=my-pipe  Every day of the period, with builds, average duration and the 4 DORA metrics
 GET /dora-api/export?days=90&amp;format=csv   CSV/JSON export
 
 Instead of days, from=YYYY-MM-DD&amp;to=YYYY-MM-DD for a date range up to

@@ -305,6 +305,7 @@ function chartConfig(config) {
     var scales = config.options.scales || {};
     Object.keys(scales).forEach(function(axis) {
         if (chartText) scales[axis].ticks = Object.assign({ color: chartText }, scales[axis].ticks);
+        if (chartText && scales[axis].title) scales[axis].title = Object.assign({ color: chartText }, scales[axis].title);
     });
     if (reduceMotion) config.options.animation = false;
     return config;
@@ -335,22 +336,64 @@ function renderBuildChart(trends) {
     }));
 }
 
+// The duration chart plots in seconds below 2 minutes, in minutes below 2 hours, else in hours,
+// going by the longest daily average in view
+var durationUnits = [
+    { below: 2 * 60000, ms: 1000, abbr: 's', title: 'Seconds' },
+    { below: 2 * 3600000, ms: 60000, abbr: 'min', title: 'Minutes' },
+    { ms: 3600000, abbr: 'h', title: 'Hours' }
+];
+
+function durationUnit(longestMs) {
+    for (var i = 0; i < durationUnits.length - 1; i++) {
+        if (longestMs < durationUnits[i].below) return durationUnits[i];
+    }
+    return durationUnits[durationUnits.length - 1];
+}
+
+// The rankings' format with the units spelled out, so a screen reader does not say "m" for minutes
+function spokenDuration(ms) {
+    var count = function(n, unit) { return n + ' ' + unit + (n === 1 ? '' : 's'); };
+    // tenths rounded half up on whole milliseconds, as the formatter's %.1f does, so 1.15 h is not 1.1499 h
+    var tenths = function(ms, unitMs, unit) {
+        var t = Math.floor((ms + unitMs / 20) / (unitMs / 10));
+        var v = t % 10 ? (t / 10).toFixed(1) : String(t / 10);
+        return v + ' ' + unit + (v === '1' ? '' : 's');
+    };
+    ms = Math.floor(ms);
+    if (ms < 60000) return count(Math.floor(ms / 1000), 'second');
+    if (ms < 3600000) {
+        var sec = Math.floor(ms % 60000 / 1000);
+        return count(Math.floor(ms / 60000), 'minute') + (sec ? ' ' + count(sec, 'second') : '');
+    }
+    if (ms < 86400000) return tenths(ms, 3600000, 'hour');
+    return tenths(ms, 86400000, 'day');
+}
+
 function renderDurationChart(trends) {
     var ctx = document.getElementById('chart-duration');
     if (!ctx || typeof Chart === 'undefined') return;
     if (window._durChart) window._durChart.destroy();
-    var builds = 0, totalMs = 0;
-    trends.forEach(function(t) { builds += t.total_builds; totalMs += t.avg_duration_ms * t.total_builds; });
+    var builds = 0, totalMs = 0, longestMs = 0;
+    trends.forEach(function(t) {
+        builds += t.total_builds;
+        // whole ms per day, or float error can cut an exact mean 1 ms short below
+        totalMs += Math.round(t.avg_duration_ms * t.total_builds);
+        if (t.total_builds > 0) longestMs = Math.max(longestMs, t.avg_duration_ms);
+    });
+    var unit = durationUnit(longestMs);
+    // the mean cut to whole ms, as the rankings cut theirs
     ctx.setAttribute('aria-label', 'Average build duration by day over the selected period, '
-        + (builds ? Math.round(totalMs / builds / 1000) + ' seconds over all ' + builds + ' builds' : 'no builds'));
+        + (builds ? spokenDuration(Math.floor(totalMs / builds)) + ' over all ' + builds + (builds === 1 ? ' build' : ' builds') : 'no builds'));
     window._durChart = new Chart(ctx, chartConfig({
         type: 'line',
         data: {
             labels: dayLabels(trends),
             datasets: [{
-                label: 'Avg Duration (s)',
-                // a day without builds has no duration, not a duration of zero
-                data: trends.map(function(t) { return t.total_builds > 0 ? Math.round(t.avg_duration_ms / 1000) : null; }),
+                label: 'Avg Duration',
+                // a day without builds has no duration, not a duration of zero,
+                // and a day with builds plots its exact average, unrounded
+                data: trends.map(function(t) { return t.total_builds > 0 ? t.avg_duration_ms / unit.ms : null; }),
                 borderColor: '#9a6700',
                 backgroundColor: 'rgba(154,103,0,0.08)',
                 fill: true, tension: 0.3, pointRadius: 2, borderWidth: 1.5, spanGaps: true
@@ -358,8 +401,15 @@ function renderDurationChart(trends) {
         },
         options: {
             responsive: true,
-            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } },
-            scales: { x: { grid: { display: false }, ticks: { font: { size: 9 }, maxRotation: 45 } }, y: { beginAtZero: true, grid: { color: chartGrid }, ticks: { font: { size: 10 } } } }
+            plugins: {
+                legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+                // the same text as the rankings, worked out by the server, or the plotted value from an older server
+                tooltip: { callbacks: { label: function(item) {
+                    var text = trends[item.dataIndex].avg_duration;
+                    return 'Avg Duration: ' + (text != null ? text : item.formattedValue + ' ' + unit.abbr);
+                } } }
+            },
+            scales: { x: { grid: { display: false }, ticks: { font: { size: 9 }, maxRotation: 45 } }, y: { beginAtZero: true, grid: { color: chartGrid }, ticks: { font: { size: 10 } }, title: { display: true, text: unit.title, font: { size: 10 } } } }
         }
     }));
 }

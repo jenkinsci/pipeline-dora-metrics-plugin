@@ -223,7 +223,10 @@ public class DoraApiAction implements RootAction {
             point.put("total_builds", dateBuilds.size());
             point.put("successful", dateBuilds.stream().filter(BuildRecord::isSuccess).count());
             point.put("failed", dateBuilds.stream().filter(BuildRecord::isFailure).count());
-            point.put("avg_duration_ms", dateBuilds.stream().mapToLong(b -> b.durationMs).average().orElse(0));
+            double avgMs = dateBuilds.stream().mapToLong(b -> b.durationMs).average().orElse(0);
+            point.put("avg_duration_ms", avgMs);
+            // as text in the rankings' format, for the chart tooltip
+            point.put("avg_duration", orNull(dateBuilds.isEmpty() ? null : DurationFormatter.format((long) avgMs)));
             point.put("deployments", day.deployments());
             point.put("change_failure_rate", orNull(day.changeFailureRate()));
             point.put("lead_time_ms", orNull(day.leadTimeMs()));

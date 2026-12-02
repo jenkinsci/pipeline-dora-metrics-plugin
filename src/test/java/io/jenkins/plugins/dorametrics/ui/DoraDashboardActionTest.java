@@ -10,6 +10,7 @@ import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.JenkinsRule.WebClient;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
+import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 import java.util.List;
@@ -132,6 +133,64 @@ class DoraDashboardActionTest {
         List<DomElement> tertiaryBtns = page.getByXPath(
                 "//button[contains(@class, 'dora-date-btn') and contains(@class, 'jenkins-button--tertiary')]");
         assertEquals(4, tertiaryBtns.size(), "Four date buttons should be tertiary");
+    }
+
+    /** The chart picks its unit from the durations and names it on its axis, so the title names none. */
+    @Test
+    void durationCardLeavesTheUnitToTheChart() throws Exception {
+        HtmlPage page = noJsClient().goTo("dora-metrics");
+        DomElement title = page.getFirstByXPath("//canvas[@id='chart-duration']/ancestor::div[@class='jenkins-card']"
+                + "/div[@class='jenkins-card__title']");
+        assertNotNull(title, "the duration chart sits in a card with a title");
+        assertEquals("Average Build Duration", title.getTextContent().trim());
+    }
+
+    /** The page script, run in the page: the unit it picks and the durations it speaks, as the rankings print them. */
+    @Test
+    void durationChartScriptPicksItsUnitAndSpeaksLikeTheRankings() throws Exception {
+        WebClient wc = j.createWebClient();
+        // HtmlUnit cannot parse Chart.js, so its error is let through and the chart is stubbed below
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+        HtmlPage page = wc.goTo("dora-metrics");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("Seconds", js(page, "durationUnit(119999).title"));
+        assertEquals("Minutes", js(page, "durationUnit(120000).title"));
+        assertEquals("Minutes", js(page, "durationUnit(7199999).title"));
+        assertEquals("Hours", js(page, "durationUnit(7200000).title"));
+
+        assertEquals("59 seconds", js(page, "spokenDuration(59999)"));
+        assertEquals("1 minute", js(page, "spokenDuration(60000)"));
+        assertEquals("19 minutes 35 seconds", js(page, "spokenDuration(1175999)"));
+        // a tie of tenths rounds up, as %.1f does in the formatter
+        assertEquals("1.2 hours", js(page, "spokenDuration(4140000)"));
+        assertEquals("1.2h", DurationFormatter.format(4140000));
+        assertEquals("2 hours", js(page, "spokenDuration(7199999)"));
+        assertEquals("1.5 days", js(page, "spokenDuration(125280000)"));
+        assertEquals("1.5d", DurationFormatter.format(125280000));
+
+        // the chart itself, with Chart.js swapped for a stub that keeps the config
+        js(page, "window.renderStub = function(trends, item) {"
+                + " var made = []; window._durChart = null;"
+                + " window.Chart = function(el, config) { this.config = config; this.destroy = function() {}; made.push(this); };"
+                + " renderDurationChart(trends);"
+                + " var c = made[0].config, ds = c.data.datasets[0];"
+                + " return [ds.label, c.options.scales.y.title.text, ds.data.join(','), c.options.plugins.tooltip.callbacks.label(item),"
+                + "   document.getElementById('chart-duration').getAttribute('aria-label')].join('|');"
+                + "}");
+        assertEquals("Avg Duration|Seconds|83.795,|Avg Duration: 1m 23s"
+                + "|Average build duration by day over the selected period, 1 minute 23 seconds over all 1 build",
+                js(page, "renderStub([{ date: '2026-03-10', total_builds: 1, avg_duration_ms: 83795, avg_duration: '1m 23s' },"
+                        + " { date: '2026-03-11', total_builds: 0, avg_duration_ms: 0, avg_duration: null }], { dataIndex: 0 })"));
+        // an older server sends no text, and a mean of 59999.5 ms is cut to 59 s as the rankings cut it
+        assertEquals("Avg Duration|Seconds|59.9995|Avg Duration: 59.9995 s"
+                + "|Average build duration by day over the selected period, 59 seconds over all 2 builds",
+                js(page, "renderStub([{ date: '2026-03-10', total_builds: 2, avg_duration_ms: 59999.5 }],"
+                        + " { dataIndex: 0, formattedValue: '59.9995' })"));
+    }
+
+    private static String js(HtmlPage page, String expression) {
+        return String.valueOf(page.executeJavaScript(expression).getJavaScriptResult());
     }
 
     @Test
