@@ -2,5 +2,13 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>jenkinsci/renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "The oldest versions this plugin needs, written into its manifest as minimums. A newer one stops this plugin from loading where the older plugin is installed, so raise them by hand when the code needs it.",
+      "matchManagers": ["maven"],
+      "matchPackageNames": ["io.jenkins.plugins:mcp-server", "org.jenkins-ci.plugins:variant"],
+      "enabled": false
+    }
   ]
 }

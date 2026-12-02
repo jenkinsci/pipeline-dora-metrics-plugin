@@ -34,6 +34,11 @@ import java.util.stream.Collectors;
 @Extension
 public class DoraApiAction implements RootAction {
 
+    /** The period of the overview and the rankings when a request gives none. */
+    static final int DEFAULT_DAYS = 30;
+    /** The period of the trends when a request gives none. */
+    static final int TRENDS_DEFAULT_DAYS = 90;
+
     @Override
     public String getIconFileName() { return null; }
 
@@ -105,7 +110,16 @@ public class DoraApiAction implements RootAction {
                                   @QueryParameter(value = "to") String toParam,
                                   @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
-        Period period = period(daysParam, fromParam, toParam, tzParam, 30);
+        Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(overviewJson(period), 200);
+    }
+
+    /*
+     * overviewJson, pipelinesJson, stagesJson and trendsJson are the bodies of the read endpoints.
+     * DoraMcpTools answers with them too, so both return the same data. The caller checks
+     * Overall/Read first; which jobs the current user may see is applied in here.
+     */
+    static JSONObject overviewJson(Period period) {
         int days = period.days;
         long toMs = period.toMs;
         long fromMs = period.fromMs;
@@ -120,8 +134,7 @@ public class DoraApiAction implements RootAction {
         json.put("change_failure_rate", metricToJson(calc.changeFailureRate(fromMs, toMs, pattern)));
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         json.put("retention_days", config != null ? config.getRetentionDays() : 365);
-
-        return new org.kohsuke.stapler.json.JsonHttpResponse(json, 200);
+        return json;
     }
 
     @GET
@@ -131,8 +144,11 @@ public class DoraApiAction implements RootAction {
                                      @QueryParameter(value = "to") String toParam,
                                      @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
-        Period period = period(daysParam, fromParam, toParam, tzParam, 30);
-        int limit = rankingLimit(limitParam);
+        Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(pipelinesJson(period, rankingLimit(limitParam)), 200);
+    }
+
+    static JSONObject pipelinesJson(Period period, int limit) {
         long toMs = period.toMs;
         long fromMs = period.fromMs;
 
@@ -147,8 +163,7 @@ public class DoraApiAction implements RootAction {
         long previousFrom = fromMs - (toMs - fromMs);
         json.put("most_improved", rankingsToJson(topVisible(
                 ranker.mostImproved(fromMs, toMs, previousFrom, fromMs, Integer.MAX_VALUE), jenkins, limit)));
-
-        return new org.kohsuke.stapler.json.JsonHttpResponse(json, 200);
+        return json;
     }
 
     /** Stage rankings for the period, as the dashboard lists them. */
@@ -159,14 +174,17 @@ public class DoraApiAction implements RootAction {
                                  @QueryParameter(value = "to") String toParam,
                                  @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
-        Period period = period(daysParam, fromParam, toParam, tzParam, 30);
-        int limit = rankingLimit(limitParam);
+        Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(stagesJson(period, rankingLimit(limitParam)), 200);
+    }
+
+    static JSONObject stagesJson(Period period, int limit) {
         PipelineRanker ranker = new PipelineRanker();
         JSONObject json = new JSONObject();
         json.put("period_days", period.days);
         json.put("slowest", stagesToJson(ranker.slowestStages(period.fromMs, period.toMs, limit)));
         json.put("most_failing", stagesToJson(ranker.mostFailingStages(period.fromMs, period.toMs, limit)));
-        return new org.kohsuke.stapler.json.JsonHttpResponse(json, 200);
+        return json;
     }
 
     static JSONArray stagesToJson(List<PipelineRanker.RankedStage> stages) {
@@ -194,13 +212,24 @@ public class DoraApiAction implements RootAction {
                                   @QueryParameter(value = "to") String toParam,
                                   @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
-        Period period = period(daysParam, fromParam, toParam, tzParam, 90);
+        Period period = period(daysParam, fromParam, toParam, tzParam, TRENDS_DEFAULT_DAYS);
+        JSONObject json = trendsJson(period, jobName);
+        if (json == null) {
+            // Same answer for a job that does not exist and one the user may not read
+            return org.kohsuke.stapler.HttpResponses.notFound();
+        }
+        return new org.kohsuke.stapler.json.JsonHttpResponse(json, 200);
+    }
 
+    /**
+     * Null when the user may not read the job. An administrator may read any name, so for an
+     * administrator a job that does not exist gives a period without builds.
+     */
+    static JSONObject trendsJson(Period period, String jobName) {
         MetricsStore store = MetricsStore.getInstance();
         boolean singleJob = jobName != null && !jobName.isEmpty();
         if (singleJob && !JobVisibility.canRead(jobName)) {
-            // Same answer for a job that does not exist and one the user may not read
-            return org.kohsuke.stapler.HttpResponses.notFound();
+            return null;
         }
         List<BuildRecord> builds = singleJob
                 ? store.getBuilds(jobName, period.fromMs, period.toMs)
@@ -238,8 +267,7 @@ public class DoraApiAction implements RootAction {
         json.put("period_days", period.days);
         json.put("job", jobName != null ? jobName : "all");
         json.put("trends", trendData);
-
-        return new org.kohsuke.stapler.json.JsonHttpResponse(json, 200);
+        return json;
     }
 
     @GET
@@ -304,18 +332,23 @@ public class DoraApiAction implements RootAction {
 
     private static Period period(String days, String from, String to, String tz, int defaultDays) {
         try {
-            return Period.of(days, from, to, tz, defaultDays, System.currentTimeMillis());
+            return parsePeriod(days, from, to, tz, defaultDays);
         } catch (IllegalArgumentException e) {
             // answered as JSON, like the rest of the API, and kept out of the log as an expected input error
             throw new org.kohsuke.stapler.json.JsonHttpResponse(new JSONObject().element("error", e.getMessage()), 400);
         }
     }
 
+    /** The period a request asks for, ending now. A range given only in part is an IllegalArgumentException. */
+    static Period parsePeriod(String days, String from, String to, String tz, int defaultDays) {
+        return Period.of(days, from, to, tz, defaultDays, System.currentTimeMillis());
+    }
+
     /**
      * How many rankings to return. The dashboard asks for its Top N setting, which may be set
      * above the usual cap, and has to get as many rows as it rendered on first load.
      */
-    private static int rankingLimit(String limitParam) {
+    static int rankingLimit(String limitParam) {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         int max = Math.max(100, config != null ? config.getDashboardTopN() : 10);
         return DurationFormatter.parseLimit(limitParam, 10, max);
@@ -363,7 +396,7 @@ public class DoraApiAction implements RootAction {
      * the excluded set every calculator is built with, so filtering again by the production
      * pattern alone would drop the jobs that only a production folder brings in.
      */
-    private String getPattern() {
+    private static String getPattern() {
         return ".*";
     }
 

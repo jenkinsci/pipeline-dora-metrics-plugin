@@ -45,6 +45,10 @@
         <ban-commons-lang-2.skip>false</ban-commons-lang-2.skip>
         <ban-junit4-imports.skip>false</ban-junit4-imports.skip>
         <hpi.bundledArtifacts>sqlite-jdbc</hpi.bundledArtifacts>
+        <!-- The oldest MCP Server release the MCP tools are tested and supported on. An installed MCP Server
+             plugin older than this stops this plugin from loading until it is updated, so raise it only when
+             the code needs it. Renovate leaves it alone. -->
+        <mcp-server.version>0.217.va_68c4a_0fc67c</mcp-server.version>
     </properties>
 
     <build>
@@ -119,6 +123,20 @@
         <dependency>
             <groupId>org.jenkins-ci.plugins.workflow</groupId>
             <artifactId>workflow-cps</artifactId>
+        </dependency>
+
+        <!-- MCP tools, only on controllers that have the MCP Server plugin -->
+        <dependency>
+            <groupId>io.jenkins.plugins</groupId>
+            <artifactId>mcp-server</artifactId>
+            <version>${mcp-server.version}</version>
+            <optional>true</optional>
+        </dependency>
+        <!-- OptionalExtension. ssh-credentials, which git brings in, already requires this version -->
+        <dependency>
+            <groupId>org.jenkins-ci.plugins</groupId>
+            <artifactId>variant</artifactId>
+            <version>60.v7290fc0eb_b_cd</version>
         </dependency>
 
         <!-- Test dependencies -->
