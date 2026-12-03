@@ -33,6 +33,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     /** Set once the first import has run, so a restart does not scan again. */
     private boolean historyImportDone = false;
     private int dashboardTopN = 10;
+    private boolean showDeletedPipelinesInRankings = false;
 
     // External storage export
     private boolean exportEnabled = false;
@@ -100,6 +101,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         this.retentionDays = Math.max(1, json.optInt("retentionDays", 365));
         this.historyImportDays = Math.max(1, json.optInt("historyImportDays", 30));
         this.dashboardTopN = Math.max(1, json.optInt("dashboardTopN", 10));
+        this.showDeletedPipelinesInRankings = json.optBoolean("showDeletedPipelinesInRankings", false);
 
         this.exportEnabled = json.optBoolean("exportEnabled", false);
         this.exportIntervalHours = Math.max(1, json.optInt("exportIntervalHours", 24));
@@ -378,6 +380,9 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     public int getDashboardTopN() { return dashboardTopN; }
     public void setDashboardTopN(int v) { this.dashboardTopN = v; }
+
+    public boolean isShowDeletedPipelinesInRankings() { return showDeletedPipelinesInRankings; }
+    public void setShowDeletedPipelinesInRankings(boolean v) { this.showDeletedPipelinesInRankings = v; }
 
     public boolean isExportEnabled() { return exportEnabled; }
     public void setExportEnabled(boolean v) { this.exportEnabled = v; }

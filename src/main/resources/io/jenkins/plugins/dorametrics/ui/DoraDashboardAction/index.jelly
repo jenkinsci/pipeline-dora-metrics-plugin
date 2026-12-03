@@ -88,7 +88,7 @@
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Avg Duration</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-slowest">
                                 <j:forEach var="p" items="${it.slowestPipelines}" varStatus="i">
-                                    <tr><td>${i.index + 1}</td><td><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
+                                    <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
                                 </tbody>
                             </table>
@@ -99,7 +99,7 @@
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Failure Rate</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-failing">
                                 <j:forEach var="p" items="${it.mostFailingPipelines}" varStatus="i">
-                                    <tr><td>${i.index + 1}</td><td><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
+                                    <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
                                 </tbody>
                             </table>
@@ -110,7 +110,7 @@
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Change</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-improved">
                                 <j:forEach var="p" items="${it.mostImprovedPipelines}" varStatus="i">
-                                    <tr><td>${i.index + 1}</td><td><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
+                                    <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
                                 </tbody>
                             </table>
@@ -122,7 +122,7 @@
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Flaky Score</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-flakiest">
                                 <j:forEach var="p" items="${it.flakiestPipelines}" varStatus="i">
-                                    <tr><td>${i.index + 1}</td><td><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
+                                    <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
                                 </tbody>
                             </table>

@@ -1129,7 +1129,10 @@ public class MetricsStore {
         }
     }
 
-    /** Marks records of a deleted job. '@' is not allowed in a Jenkins item name. */
+    /**
+     * Marks records of a deleted job. Jenkins refuses '@' in a name a user types, but a branch
+     * job is named after its branch and may hold '@', even this whole marker.
+     */
     public static final String DELETED_MARKER = "@deleted-";
 
     /**

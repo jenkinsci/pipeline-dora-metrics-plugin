@@ -1,11 +1,15 @@
 package io.jenkins.plugins.dorametrics.rankings;
 
+import io.jenkins.plugins.dorametrics.JobFilter;
 import io.jenkins.plugins.dorametrics.JobVisibility;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -152,11 +156,65 @@ public class PipelineRanker {
         public final String displayValue;
         public final int buildCount;
 
+        private static final DateTimeFormatter DELETED_AT_UTC =
+                DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT).withZone(ZoneOffset.UTC);
+
+        private final boolean deleted;
+
         public RankedPipeline(String jobName, double value, String displayValue, int buildCount) {
+            this(jobName, value, displayValue, buildCount, false);
+        }
+
+        private RankedPipeline(String jobName, double value, String displayValue, int buildCount, boolean deleted) {
             this.jobName = jobName;
             this.value = value;
             this.displayValue = displayValue;
             this.buildCount = buildCount;
+            this.deleted = deleted;
+        }
+
+        /**
+         * This row as the kept history of a deleted job. Only the filter that let the row through
+         * for that reason calls this. The name alone cannot tell, because a live branch job's name
+         * may hold the marker too.
+         */
+        public RankedPipeline asDeleted() {
+            return new RankedPipeline(jobName, value, displayValue, buildCount, true);
+        }
+
+        /** The kept history of a deleted job, which has no job page to link to. */
+        public boolean isDeleted() {
+            return deleted;
+        }
+
+        /** The name to show, which for a deleted job is its name without the marker. */
+        public String getName() {
+            return deleted ? JobFilter.originalName(jobName) : jobName;
+        }
+
+        /**
+         * When the plugin set a deleted job's history aside, in milliseconds, or 0 for a live job.
+         * That is the first marker's time, the job's own. A folder deleted after the job adds
+         * its own marker behind it.
+         */
+        public long getDeletedAt() {
+            int marker = jobName.indexOf(MetricsStore.DELETED_MARKER);
+            if (!deleted || marker < 0) {
+                return 0;
+            }
+            int start = marker + MetricsStore.DELETED_MARKER.length();
+            int end = jobName.indexOf('@', start);
+            try {
+                return Long.parseLong(jobName.substring(start, end < 0 ? jobName.length() : end));
+            } catch (NumberFormatException e) {
+                return 0;
+            }
+        }
+
+        /** The deleted tag as the page shows it without its script, in UTC. */
+        public String getDeletedLabel() {
+            long at = getDeletedAt();
+            return at > 0 ? "deleted " + DELETED_AT_UTC.format(Instant.ofEpochMilli(at)) + " UTC" : "deleted";
         }
     }
 

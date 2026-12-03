@@ -41,6 +41,10 @@
                  description="Number of pipelines to show in each ranking.">
             <f:number default="10"/>
         </f:entry>
+        <f:entry title="Show Deleted Pipelines in Rankings" field="showDeletedPipelinesInRankings"
+                 description="If checked, the pipeline rankings also show administrators deleted pipelines, such as branches removed by branch indexing. Their rows are marked deleted and have no link, since the job page is gone. Other users never see them.">
+            <f:checkbox default="false"/>
+        </f:entry>
 
         <f:optionalBlock title="Enable Cloud Storage Export" field="exportEnabled" checked="${instance.exportEnabled}" inline="true">
             <f:entry title="Export Interval (hours)" field="exportIntervalHours"
