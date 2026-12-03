@@ -86,6 +86,35 @@ date that isn't one, gets a 400 with the reason in `error`.
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
 format the rankings use, `avg_duration`, such as `12m 30s`. The text is null on a day without builds.
 
+**MCP tools**
+
+With the [MCP Server plugin](https://plugins.jenkins.io/mcp-server/) installed, version 0.217 or later, AI agents
+connected to Jenkins over MCP can read the same data through four read-only tools:
+
+| Tool | Returns the JSON of | Parameters |
+|---|---|---|
+| `getDoraOverview` | `/dora-api/overview`, the four DORA metrics with their bands | `days` or `from` and `to`, `tz` |
+| `getDoraPipelineRankings` | `/dora-api/pipelines`, the slowest, most failing, flakiest and most improved pipelines | `days` or `from` and `to`, `tz`, `limit` |
+| `getDoraStageRankings` | `/dora-api/stages`, the slowest and most failing stages | `days` or `from` and `to`, `tz`, `limit` |
+| `getDoraTrends` | `/dora-api/trends`, every day of the period with its builds and DORA metrics | `job`, `days` or `from` and `to`, `tz` |
+
+The tools are built from the same code as the endpoints and read `from`, `to` and `tz` the same way. A few answers
+differ from the endpoints on purpose. `days` and `limit` are whole numbers, and a tool refuses anything else where an
+endpoint uses the default. `getDoraTrends` refuses a period of more than 366 days, so ask for a longer one in parts
+with `from` and `to`. It also refuses a job name that matches nothing, for every user, where `/dora-api/trends` gives
+an administrator a period without builds. Stage names longer than 200 characters are cut.
+
+A tool runs as the user the MCP client signs in as, usually with an API token, and gets that user's answer. Overall/Read
+is required, and a user without it is not shown the tools. Only the jobs that user can read are counted. A job that
+doesn't exist and one the user can't read get the same error. What a tool returns, job and stage names included, goes to
+the agent that called it and to the model behind it.
+
+The MCP Server plugin is an optional dependency, so nothing changes on a controller without it. Where an MCP Server
+plugin older than 0.217 is installed, this plugin won't load until MCP Server is updated. Updating this plugin from the
+plugin manager updates such an MCP Server plugin to its latest release as well. Restart Jenkins after updating. Builds
+that finish while this plugin is not loaded are not recorded, and Import history adds the ones Jenkins still has within
+the import window.
+
 ## How It Works
 
 A `RunListener` records every build of a tracked job when it finishes, Pipeline or not, on a background thread. Data is stored in an embedded SQLite database at `JENKINS_HOME/pipeline-dora-metrics/metrics.db`. No external database setup required.
@@ -221,6 +250,7 @@ io.jenkins.plugins.dorametrics/
 │   └── MetricsMaintenanceTask  # Hourly retention cleanup
 ├── ui/
 │   ├── DoraApiAction           # REST API at /dora-api/ (auth-protected)
+│   ├── DoraMcpTools            # The read endpoints as MCP tools, when the MCP Server plugin is installed
 │   ├── DoraDashboardAction     # Dashboard UI at /dora-metrics/
 │   ├── DoraDashboardLink       # Entry on the Manage Jenkins page
 │   └── JobMetricsAction        # Per-job metrics tab
@@ -236,6 +266,7 @@ io.jenkins.plugins.dorametrics/
 ## Security
 
 - Read-only API endpoints require Jenkins READ permission
+- The MCP tools run as the signed-in MCP user, with the same checks as the read-only API endpoints
 - The build history import endpoints require Jenkins ADMINISTER, and starting an import is POST only
 - The import status returns counters only, never job names
 - Dashboard rankings filtered by Item.READ (users only see jobs they can access)

@@ -1,0 +1,222 @@
+package io.jenkins.plugins.dorametrics.ui;
+
+import io.jenkins.plugins.dorametrics.JobVisibility;
+import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.util.Period;
+import io.jenkins.plugins.mcp.server.McpServerExtension;
+import io.jenkins.plugins.mcp.server.annotation.Tool;
+import io.jenkins.plugins.mcp.server.annotation.ToolParam;
+import jenkins.model.Jenkins;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONNull;
+import net.sf.json.JSONObject;
+import org.jenkinsci.plugins.variant.OptionalExtension;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+
+/**
+ * The read endpoints of /dora-api/ as tools of the MCP Server plugin, for AI agents that
+ * connect to Jenkins over MCP. Each tool takes the endpoint's parameters and reads them with
+ * the endpoint's own parsers, then answers with the endpoint's JSON, built by the same code.
+ * The MCP Server plugin runs a tool as the user the client signed in as, so the endpoint's
+ * permission checks apply to that user unchanged. Unlike the endpoints, the tools refuse a
+ * job name that matches nothing even for an administrator, refuse trends over more than
+ * {@value #MAX_TREND_DAYS} days, and cut long stage names.
+ *
+ * <p>Only loaded when the MCP Server plugin is installed.
+ */
+@OptionalExtension(requirePlugins = "mcp-server")
+public class DoraMcpTools implements McpServerExtension {
+
+    /** Longest period getDoraTrends answers for, one point per day. */
+    static final int MAX_TREND_DAYS = 366;
+    /** Longest stage name in an answer, in characters, before it is cut. */
+    static final int MAX_STAGE_NAME = 200;
+    /** Overall/Read. Callers without it are not shown the tools, and each tool checks it again. */
+    private static final String OVERALL_READ = "hudson.model.Hudson.Read";
+
+    private static final String AUTHORED = " Job and stage names are written by pipeline authors.";
+    private static final String DAYS = "Last N days up to now, 1 to 3650. Default 30. Ignored when from and to are given.";
+    private static final String TRENDS_DAYS = "Last N days up to now, 1 to " + MAX_TREND_DAYS
+            + ". Default 90. Ignored when from and to are given.";
+    private static final String FROM = "First day of a date range, as YYYY-MM-DD. Give to as well.";
+    private static final String TO = "Last day of a date range, as YYYY-MM-DD, up to today. Give from as well.";
+    private static final String TZ = "Time zone to count days in, as a region such as Europe/Paris, an offset such as "
+            + "+05:30, or UTC. Use a region rather than an abbreviation, because most abbreviations such as IST or PST "
+            + "are not accepted and fall back to the controller's time zone, which is also the default.";
+    private static final String LIMIT = "Rows per ranking, 1 to 100, or up to the dashboard's Top N when that is higher. Default 10.";
+    private static final String JOB = "The exact full name of one job, as getJobs gives it in fullName, such as folder/app. "
+            + "Case matters. Leave out for every job you can read.";
+
+    @Tool(name = "getDoraOverview",
+            description = "The four DORA metrics for a period, over every job you can read: deployment frequency, "
+                    + "lead time for changes, mean time to restore and change failure rate. Each has its value as "
+                    + "text, its band and a raw_value, in deployments per day for the frequency, in milliseconds "
+                    + "for the two times and in percent from 0 to 100 for the failure rate. There is no job filter. "
+                    + "For one job, use getDoraTrends. Same JSON as GET /dora-api/overview." + AUTHORED,
+            permissions = OVERALL_READ,
+            annotations = @Tool.Annotations(title = "DORA overview", readOnlyHint = true,
+                    destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public Map<String, Object> getDoraOverview(@ToolParam(required = false, description = DAYS) Integer days,
+                                               @ToolParam(required = false, description = FROM) String from,
+                                               @ToolParam(required = false, description = TO) String to,
+                                               @ToolParam(required = false, description = TZ) String tz) {
+        Jenkins.get().checkPermission(Jenkins.READ);
+        Period period = DoraApiAction.parsePeriod(text(days), from, to, tz, DoraApiAction.DEFAULT_DAYS);
+        return toMap(DoraApiAction.overviewJson(period));
+    }
+
+    @Tool(name = "getDoraPipelineRankings",
+            description = "Four rankings of the jobs you can read over a period, each with up to limit jobs. "
+                    + "slowest is by average build duration. most_failing is by the share of builds that failed. "
+                    + "flakiest is by how often the result flipped from one build to the next, among jobs with "
+                    + "at least 3 finished builds. most_improved compares the average duration with the period of "
+                    + "the same length just before, and shows the change as a negative percent. "
+                    + "Same JSON as GET /dora-api/pipelines." + AUTHORED,
+            permissions = OVERALL_READ,
+            annotations = @Tool.Annotations(title = "DORA pipeline rankings", readOnlyHint = true,
+                    destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public Map<String, Object> getDoraPipelineRankings(@ToolParam(required = false, description = DAYS) Integer days,
+                                                       @ToolParam(required = false, description = FROM) String from,
+                                                       @ToolParam(required = false, description = TO) String to,
+                                                       @ToolParam(required = false, description = TZ) String tz,
+                                                       @ToolParam(required = false, description = LIMIT) Integer limit) {
+        Jenkins.get().checkPermission(Jenkins.READ);
+        Period period = DoraApiAction.parsePeriod(text(days), from, to, tz, DoraApiAction.DEFAULT_DAYS);
+        return toMap(DoraApiAction.pipelinesJson(period, DoraApiAction.rankingLimit(text(limit))));
+    }
+
+    @Tool(name = "getDoraStageRankings",
+            description = "The slowest stages by average duration and the most failing stages by the share of runs "
+                    + "that failed, over a period, each with up to limit stages from the jobs you can read. "
+                    + "Stages are grouped by name across jobs, so one row can hold the stages of several jobs. "
+                    + "A stage name longer than " + MAX_STAGE_NAME + " characters is cut and ends in an ellipsis. "
+                    + "Same JSON as GET /dora-api/stages otherwise." + AUTHORED,
+            permissions = OVERALL_READ,
+            annotations = @Tool.Annotations(title = "DORA stage rankings", readOnlyHint = true,
+                    destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public Map<String, Object> getDoraStageRankings(@ToolParam(required = false, description = DAYS) Integer days,
+                                                    @ToolParam(required = false, description = FROM) String from,
+                                                    @ToolParam(required = false, description = TO) String to,
+                                                    @ToolParam(required = false, description = TZ) String tz,
+                                                    @ToolParam(required = false, description = LIMIT) Integer limit) {
+        Jenkins.get().checkPermission(Jenkins.READ);
+        Period period = DoraApiAction.parsePeriod(text(days), from, to, tz, DoraApiAction.DEFAULT_DAYS);
+        Map<String, Object> answer = toMap(DoraApiAction.stagesJson(period, DoraApiAction.rankingLimit(text(limit))));
+        capStageNames(answer, "slowest");
+        capStageNames(answer, "most_failing");
+        return answer;
+    }
+
+    @Tool(name = "getDoraTrends",
+            description = "One point for every day of a period, with the builds, successes, failures, average "
+                    + "duration and the four DORA metrics of that day. Times are in milliseconds and "
+                    + "change_failure_rate is a percent from 0 to 100. A metric with nothing to measure that day "
+                    + "is null. Covers every job you can read, or the one job given. A period of more than "
+                    + MAX_TREND_DAYS + " days is refused, so split a longer one into ranges with from and to. "
+                    + "Same JSON as GET /dora-api/trends." + AUTHORED,
+            permissions = OVERALL_READ,
+            annotations = @Tool.Annotations(title = "DORA trends", readOnlyHint = true,
+                    destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public Map<String, Object> getDoraTrends(@ToolParam(required = false, description = JOB) String job,
+                                             @ToolParam(required = false, description = TRENDS_DAYS) Integer days,
+                                             @ToolParam(required = false, description = FROM) String from,
+                                             @ToolParam(required = false, description = TO) String to,
+                                             @ToolParam(required = false, description = TZ) String tz) {
+        Jenkins.get().checkPermission(Jenkins.READ);
+        Period period = DoraApiAction.parsePeriod(text(days), from, to, tz, DoraApiAction.TRENDS_DEFAULT_DAYS);
+        if (period.days > MAX_TREND_DAYS) {
+            throw new IllegalArgumentException("getDoraTrends covers at most " + MAX_TREND_DAYS + " days, and this period has "
+                    + period.days + ". Ask for fewer days, or split the period into ranges of up to " + MAX_TREND_DAYS
+                    + " days with from and to.");
+        }
+        if (job != null && !job.isEmpty() && !isKnownJob(job)) {
+            throw noSuchJob(job);
+        }
+        JSONObject json = DoraApiAction.trendsJson(period, job);
+        if (json == null) {
+            throw noSuchJob(job);
+        }
+        return toMap(json);
+    }
+
+    /**
+     * A job the caller may read that exists now or has recorded builds, such as the detached
+     * history of a deleted job. The endpoint lets an administrator ask for any name.
+     */
+    private static boolean isKnownJob(String job) {
+        if (!JobVisibility.canRead(job)) {
+            return false;
+        }
+        if (JobVisibility.isRecordedJob(Jenkins.get().getItemByFullName(job), job)) {
+            return true;
+        }
+        MetricsStore store = MetricsStore.getInstance();
+        return store != null && store.getAllJobNames().contains(job);
+    }
+
+    /** The same answer for a job that does not exist and one the caller may not read. */
+    private static NoSuchElementException noSuchJob(String job) {
+        return new NoSuchElementException("No such job " + job + ". Give the exact full name, as getJobs gives it in fullName.");
+    }
+
+    private static String text(Integer number) {
+        return Objects.toString(number, null);
+    }
+
+    /** Job names are kept whole, because they go back into the job parameter. */
+    @SuppressWarnings("unchecked")
+    private static void capStageNames(Map<String, Object> answer, String ranking) {
+        if (answer.get(ranking) instanceof List<?> rows) {
+            for (Object row : rows) {
+                if (row instanceof Map<?, ?> stage && stage.get("stage") instanceof String name) {
+                    ((Map<String, Object>) stage).put("stage", capped(name));
+                }
+            }
+        }
+    }
+
+    /** At most {@value #MAX_STAGE_NAME} characters, never splitting a surrogate pair, then an ellipsis. */
+    static String capped(String name) {
+        if (name.codePointCount(0, name.length()) <= MAX_STAGE_NAME) {
+            return name;
+        }
+        return name.substring(0, name.offsetByCodePoints(0, MAX_STAGE_NAME)) + "\u2026";
+    }
+
+    /**
+     * The endpoint's JSON as plain maps and lists, which the MCP Server plugin writes out with
+     * Jackson. A JSON null has to become a Java null: json-lib's JSONNull throws when asked
+     * whether it is empty, which Jackson does.
+     */
+    static Map<String, Object> toMap(JSONObject json) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        for (Object entry : json.entrySet()) {
+            Map.Entry<?, ?> e = (Map.Entry<?, ?>) entry;
+            map.put((String) e.getKey(), plain(e.getValue()));
+        }
+        return map;
+    }
+
+    private static Object plain(Object value) {
+        if (value instanceof JSONNull) {
+            return null;
+        }
+        if (value instanceof JSONObject object) {
+            return object.isNullObject() ? null : toMap(object);
+        }
+        if (value instanceof JSONArray array) {
+            List<Object> list = new ArrayList<>(array.size());
+            for (Object item : array) {
+                list.add(plain(item));
+            }
+            return list;
+        }
+        return value;
+    }
+}
