@@ -35,7 +35,7 @@ public final class JobFilter {
      * The name a job had before it was deleted. Its history is kept under the old name plus
      * a marker, and it should keep counting exactly as it did.
      */
-    static String originalName(String recordedName) {
+    public static String originalName(String recordedName) {
         int marker = recordedName.indexOf(MetricsStore.DELETED_MARKER);
         return marker >= 0 ? recordedName.substring(0, marker) : recordedName;
     }

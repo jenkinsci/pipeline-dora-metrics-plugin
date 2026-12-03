@@ -255,16 +255,41 @@ function renderPipelineRows(tbodyId, rows) {
         var tr = document.createElement('tr');
         cell(tr, String(i + 1));
         var td = document.createElement('td');
-        var a = document.createElement('a');
-        a.className = 'jenkins-table__link';
-        a.href = getBaseUrl() + '/' + jobUrl(r.job) + '/dora-metrics/';
-        a.textContent = r.job;
-        td.appendChild(a);
+        if (r.deleted) {
+            // A deleted job's kept history has no page to link to. A branch job's name may hold
+            // '@' itself, so the name is cut at the whole marker, as JobFilter.originalName does.
+            var name = document.createElement('span');
+            var marker = r.job.indexOf('@deleted-');
+            name.title = r.job;
+            name.textContent = marker >= 0 ? r.job.substring(0, marker) : r.job;
+            td.appendChild(name);
+            // a real space, so the name and the tag read and copy as two words
+            td.appendChild(document.createTextNode(' '));
+            var tag = document.createElement('span');
+            tag.className = 'dora-deleted';
+            tag.textContent = deletedLabel(r.deleted_at);
+            td.appendChild(tag);
+        } else {
+            var a = document.createElement('a');
+            a.className = 'jenkins-table__link';
+            a.href = getBaseUrl() + '/' + jobUrl(r.job) + '/dora-metrics/';
+            a.textContent = r.job;
+            td.appendChild(a);
+        }
         tr.appendChild(td);
         cell(tr, r.value);
         cell(tr, String(r.build_count));
         tbody.appendChild(tr);
     });
+}
+
+// When a deleted job's history was set aside, to the minute, in the viewer's time zone like the
+// rest of the page, so two deletions of one branch on the same day can be told apart.
+function deletedLabel(deletedAt) {
+    var ms = Number(deletedAt);
+    if (!(ms > 0)) return 'deleted';
+    var d = new Date(ms);
+    return 'deleted ' + localDate(d) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
 function renderStageRows(tbodyId, rows) {
@@ -491,6 +516,12 @@ function createSparkline(id, data, color) {
         // Only asked for when the button is there, since the endpoint needs Administer.
         checkImportOnLoad();
     }
+
+    // The rankings rendered with the page show a deleted job's time in UTC. Show it in the
+    // viewer's time zone instead, as the rows this script renders do.
+    document.querySelectorAll('.dora-deleted[data-deleted-at]').forEach(function(tag) {
+        tag.textContent = deletedLabel(tag.getAttribute('data-deleted-at'));
+    });
 
     loadAll(true);
 })();

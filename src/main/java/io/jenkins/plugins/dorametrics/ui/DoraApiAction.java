@@ -376,10 +376,22 @@ public class DoraApiAction implements RootAction {
         return filterVisible(pipelines, jenkins).stream().limit(limit).collect(Collectors.toList());
     }
 
-    private static List<RankedPipeline> filterVisible(List<RankedPipeline> pipelines, Jenkins jenkins) {
-        return pipelines.stream()
-                .filter(p -> isVisibleItem(jenkins, p.jobName))
-                .collect(java.util.stream.Collectors.toList());
+    /**
+     * The ranking rows the current user may see, for the REST and MCP answers and the dashboard's
+     * first render alike. A live job the user can read is a plain row. Only a row let through as
+     * the kept history of a deleted job is marked deleted. The name cannot tell the two apart,
+     * because a branch job's name may hold '@' and even the whole marker.
+     */
+    static List<RankedPipeline> filterVisible(List<RankedPipeline> pipelines, Jenkins jenkins) {
+        List<RankedPipeline> shown = new java.util.ArrayList<>();
+        for (RankedPipeline p : pipelines) {
+            if (isVisibleItem(jenkins, p.jobName)) {
+                shown.add(p);
+            } else if (isShownDeletedJob(jenkins, p.jobName)) {
+                shown.add(p.asDeleted());
+            }
+        }
+        return shown;
     }
 
     /** A ranking row links to the job, so the job has to exist and be readable. */
@@ -389,6 +401,18 @@ public class DoraApiAction implements RootAction {
         } catch (org.springframework.security.access.AccessDeniedException e) {
             return false;
         }
+    }
+
+    /**
+     * The history of a deleted job, with Show Deleted Pipelines in Rankings on, for an
+     * administrator. Only history the plugin marked when the job was deleted counts. A name
+     * without the marker may be a job that is only missing, not one known to be deleted.
+     */
+    static boolean isShownDeletedJob(Jenkins jenkins, String jobName) {
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        return config != null && config.isShowDeletedPipelinesInRankings()
+                && jenkins.hasPermission(Jenkins.ADMINISTER)
+                && jobName.contains(MetricsStore.DELETED_MARKER);
     }
 
     /**
@@ -417,6 +441,11 @@ public class DoraApiAction implements RootAction {
             j.put("job", r.jobName);
             j.put("value", r.displayValue);
             j.put("build_count", r.buildCount);
+            if (r.isDeleted()) {
+                // job is still the recorded name, so it works as trends?job=
+                j.put("deleted", true);
+                j.put("deleted_at", r.getDeletedAt());
+            }
             arr.add(j);
         }
         return arr;

@@ -123,13 +123,11 @@ public class DoraDashboardAction implements RootAction {
     }
 
     /**
-     * Filter out jobs the current user does not have permission to see.
+     * Filter out jobs the current user does not have permission to see, with the same filter as
+     * the REST answer, which also marks the rows of deleted jobs.
      */
     private List<RankedPipeline> filterVisible(List<RankedPipeline> pipelines) {
-        Jenkins jenkins = Jenkins.get();
-        return pipelines.stream()
-                .filter(p -> DoraApiAction.isVisibleItem(jenkins, p.jobName))
-                .collect(Collectors.toList());
+        return DoraApiAction.filterVisible(pipelines, Jenkins.get());
     }
 
     /**

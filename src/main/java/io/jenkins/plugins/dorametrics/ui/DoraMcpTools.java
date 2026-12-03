@@ -77,6 +77,9 @@ public class DoraMcpTools implements McpServerExtension {
                     + "flakiest is by how often the result flipped from one build to the next, among jobs with "
                     + "at least 3 finished builds. most_improved compares the average duration with the period of "
                     + "the same length just before, and shows the change as a negative percent. "
+                    + "With Show Deleted Pipelines in Rankings on, an administrator also gets deleted jobs. Only "
+                    + "their rows have deleted true and deleted_at, the time in milliseconds when the plugin set "
+                    + "the history aside, usually the deletion. Their job name works in getDoraTrends. "
                     + "Same JSON as GET /dora-api/pipelines." + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA pipeline rankings", readOnlyHint = true,
