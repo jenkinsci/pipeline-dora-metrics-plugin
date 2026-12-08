@@ -57,7 +57,8 @@ public class DoraMcpTools implements McpServerExtension {
             description = "The four DORA metrics for a period, over every job you can read: deployment frequency, "
                     + "lead time for changes, mean time to restore and change failure rate. Each has its value as "
                     + "text, its band and a raw_value, in deployments per day for the frequency, in milliseconds "
-                    + "for the two times and in percent from 0 to 100 for the failure rate. There is no job filter. "
+                    + "for the two times and in percent from 0 to 100 for the failure rate. The frequency is per day "
+                    + "of the period, leaving out the days older than Data Retention. There is no job filter. "
                     + "For one job, use getDoraTrends. Same JSON as GET /dora-api/overview." + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA overview", readOnlyHint = true,

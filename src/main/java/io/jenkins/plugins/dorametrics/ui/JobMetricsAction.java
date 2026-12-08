@@ -43,6 +43,13 @@ public class JobMetricsAction implements Action {
 
     public String getJobName() { return job.getFullName(); }
 
+    /** The last 30 days, or fewer when Data Retention keeps fewer, as every number on the tab covers. */
+    public String getPeriodLabel() {
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        int days = config == null ? 30 : Math.min(30, config.getRetentionDays());
+        return days == 1 ? "Last day" : "Last " + days + " days";
+    }
+
     /**
      * The job's own page always shows its own numbers, even when the job is
      * disabled and left out of the global metrics.

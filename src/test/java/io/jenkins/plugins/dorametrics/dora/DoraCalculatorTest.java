@@ -3,10 +3,15 @@ package io.jenkins.plugins.dorametrics.dora;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import hudson.model.FreeStyleProject;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.util.Period;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -195,5 +200,49 @@ class DoraCalculatorTest {
 
         assertTrue(filtered < unfiltered, "the retired pipeline's two-hour lead time must drop out");
         assertEquals(61_000, filtered, 3000);
+    }
+
+    @Test
+    void deploymentFrequencyLeavesOutDaysPastRetention() {
+        DoraGlobalConfiguration.get().setRetentionDays(30);
+        long now = System.currentTimeMillis();
+        long day = 86400000L;
+        for (int i = 0; i < 45; i++) {
+            store.insertBuild("kept", i + 1, now - i * day / 2, 1000, "SUCCESS", "SCM", "main");
+            // past retention, and only here until the next hourly cleanup
+            store.insertBuild("expired", i + 1, now - 31 * day - i * day, 1000, "SUCCESS", "SCM", "main");
+        }
+
+        DoraCalculator.DoraMetric year = calc.deploymentFrequency(now - 365 * day, now, ".*");
+        assertEquals("1.5/day", year.displayValue);
+        assertEquals(1.5, year.rawValue, "exactly, so the same request gives the same answer");
+        assertEquals(DoraCalculator.DoraBand.ELITE, year.band);
+        assertEquals("1.5/day", calc.deploymentFrequency(now - 30 * day, now, ".*").displayValue);
+        // a period within retention is not touched, and one wholly past it has no deployments
+        assertEquals(2.0, calc.deploymentFrequency(now - 10 * day, now, ".*").rawValue, 0.11);
+        assertEquals(0.0, calc.deploymentFrequency(now - 90 * day, now - 40 * day, ".*").rawValue);
+    }
+
+    @Test
+    void aDateRangeStartsAtTheFirstMidnightInsideRetention() {
+        DoraGlobalConfiguration.get().setRetentionDays(7);
+        long now = System.currentTimeMillis();
+        long day = 86400000L;
+        // a zone where it is about noon, so the retention cutoff falls half a day after a midnight
+        ZoneOffset noon = ZoneOffset.ofHours(12 - (int) (now % day / 3600_000));
+        LocalDate today = Instant.ofEpochMilli(now).atZone(noon).toLocalDate();
+        for (int i = 0; i < 7; i++) {
+            store.insertBuild("app", i + 1, now - i * day, 1000, "SUCCESS", "SCM", "main");
+        }
+
+        // from six days ago to the end of today, one deployment a day
+        Period toToday = Period.of(null, today.minusDays(29).toString(), today.toString(), noon.getId(), 30, now);
+        double first = calc.deploymentFrequency(toToday.fromMs, toToday.toMs, ".*").rawValue;
+        assertEquals(1.0, first, 1e-6);
+        assertEquals(first, calc.deploymentFrequency(toToday.fromMs, toToday.toMs, ".*").rawValue,
+                "the same request gives the same answer");
+        // from six days ago to the end of two days ago, five deployments in five days
+        Period past = Period.of(null, today.minusDays(29).toString(), today.minusDays(2).toString(), noon.getId(), 30, now);
+        assertEquals(1.0, calc.deploymentFrequency(past.fromMs, past.toMs, ".*").rawValue, 1e-6);
     }
 }
