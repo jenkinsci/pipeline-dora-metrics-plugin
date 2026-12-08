@@ -100,7 +100,7 @@ class DeletedPipelinesInRankingsTest {
             Thread.onSpinWait();
         }
         FreeStyleProject again = j.createFreeStyleProject("old-app");
-        store.insertBuild("old-app", 1, now - DAY, 300_000L, "SUCCESS", "SCM", "feature");
+        store.insertBuild("old-app", 1, now - DAY, 300_000L, "FAILURE", "SCM", "feature");
         again.delete();
         skip.delete();
 

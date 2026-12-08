@@ -155,6 +155,7 @@ public class DoraApiAction implements RootAction {
         PipelineRanker ranker = new PipelineRanker();
         Jenkins jenkins = Jenkins.get();
         JSONObject json = new JSONObject();
+        json.put("period_days", period.days);
         // Ranked in full and cut after filtering, so filtered rows do not take slots
         json.put("slowest", rankingsToJson(topVisible(ranker.slowestPipelines(fromMs, toMs, Integer.MAX_VALUE), jenkins, limit)));
         json.put("most_failing", rankingsToJson(topVisible(ranker.mostFailingPipelines(fromMs, toMs, Integer.MAX_VALUE), jenkins, limit)));

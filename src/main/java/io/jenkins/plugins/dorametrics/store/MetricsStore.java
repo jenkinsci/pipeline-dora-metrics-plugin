@@ -814,8 +814,7 @@ public class MetricsStore {
      */
     public long countDeployments(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                  String branchPattern) {
-        return executeCount(fromMs, toMs, jobPattern, "AND result IN ('SUCCESS', 'UNSTABLE', 'FAILURE')",
-                excludedJobs, branchPattern);
+        return executeCount(fromMs, toMs, jobPattern, finished("result"), excludedJobs, branchPattern);
     }
 
     public long countFailedBuilds(long fromMs, long toMs, String jobPattern) {
@@ -908,6 +907,7 @@ public class MetricsStore {
         return getJobStats(fromMs, toMs, limit, orderBy, Collections.emptySet());
     }
 
+    /** Over the builds that finished with a result, as {@link #countDeployments} counts them. */
     public List<JobStats> getJobStats(long fromMs, long toMs, int limit, String orderBy, Set<String> excludedJobs) {
         if (!ALLOWED_ORDER_BY.contains(orderBy)) {
             LOGGER.warning("Rejected invalid orderBy: " + orderBy);
@@ -919,7 +919,7 @@ public class MetricsStore {
                 + "AVG(duration_ms) as avg_dur, "
                 + "SUM(CASE WHEN result = 'FAILURE' THEN 1 ELSE 0 END) as failures, "
                 + "SUM(CASE WHEN result = 'FAILURE' THEN 1.0 ELSE 0 END) / COUNT(*) as failure_rate "
-                + "FROM builds WHERE timestamp BETWEEN ? AND ?"
+                + "FROM builds WHERE timestamp BETWEEN ? AND ?" + finished("result")
                 + notIn("job_name", excluded)
                 + " GROUP BY job_name ORDER BY " + orderBy + " LIMIT ?";
         try (Connection conn = getConnection();
@@ -947,6 +947,7 @@ public class MetricsStore {
         return getStageStats(fromMs, toMs, limit, orderBy, Collections.emptySet());
     }
 
+    /** Over the stages that finished with a result, of builds that finished with one. */
     public List<StageStats> getStageStats(long fromMs, long toMs, int limit, String orderBy, Set<String> excludedJobs) {
         if (!ALLOWED_ORDER_BY.contains(orderBy)) {
             LOGGER.warning("Rejected invalid orderBy: " + orderBy);
@@ -959,7 +960,7 @@ public class MetricsStore {
                 + "SUM(CASE WHEN s.result = 'FAILURE' THEN 1 ELSE 0 END) as failures, "
                 + "SUM(CASE WHEN s.result = 'FAILURE' THEN 1.0 ELSE 0 END) / COUNT(*) as failure_rate "
                 + "FROM stages s INNER JOIN builds b ON s.build_id = b.id "
-                + "WHERE b.timestamp BETWEEN ? AND ?"
+                + "WHERE b.timestamp BETWEEN ? AND ?" + finished("b.result") + finished("s.result")
                 + notIn("b.job_name", excluded)
                 + " GROUP BY s.stage_name ORDER BY " + orderBy + " LIMIT ?";
         try (Connection conn = getConnection();
@@ -1011,6 +1012,15 @@ public class MetricsStore {
             LOGGER.log(Level.FINE, "Count query failed", e);
         }
         return 0;
+    }
+
+    /**
+     * SQL fragment keeping the rows that finished with a result: SUCCESS, UNSTABLE or FAILURE.
+     * The unary plus keeps SQLite off idx_builds_result, so a period is still read through
+     * idx_builds_timestamp rather than every finished build kept.
+     */
+    private static String finished(String column) {
+        return " AND +" + column + " IN ('SUCCESS', 'UNSTABLE', 'FAILURE')";
     }
 
     /**
