@@ -368,6 +368,8 @@ public class MetricsStore {
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_builds_job ON builds(job_name)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_builds_timestamp ON builds(timestamp)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_builds_result ON builds(result)");
+            // a job's builds over a time, for failureStreaksOpenAt
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_builds_job_time ON builds(job_name, timestamp)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_stages_build ON stages(build_id)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_commits_build ON commits(build_id)");
         }
@@ -791,7 +793,7 @@ public class MetricsStore {
     /** As above, counting only builds on a branch matching {@code branchPattern}, or all when it is null. */
     public long countSuccessfulBuilds(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                       String branchPattern) {
-        return executeCount(fromMs, toMs, jobPattern, "AND result = 'SUCCESS'", excludedJobs, branchPattern);
+        return executeCount(fromMs, toMs, jobPattern, "AND +result = 'SUCCESS'", excludedJobs, branchPattern);
     }
 
     public long countTotalBuilds(long fromMs, long toMs, String jobPattern) {
@@ -829,7 +831,7 @@ public class MetricsStore {
     /** As above, counting only builds on a branch matching {@code branchPattern}, or all when it is null. */
     public long countFailedBuilds(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                   String branchPattern) {
-        return executeCount(fromMs, toMs, jobPattern, "AND result = 'FAILURE'", excludedJobs, branchPattern);
+        return executeCount(fromMs, toMs, jobPattern, "AND +result = 'FAILURE'", excludedJobs, branchPattern);
     }
 
     public double avgLeadTimeMs(long fromMs, long toMs, String jobPattern) {
@@ -983,6 +985,10 @@ public class MetricsStore {
         return results;
     }
 
+    /**
+     * Counts the builds of a period. A condition on result in extraWhere is written +result, so
+     * SQLite reads the period through idx_builds_timestamp rather than every build with that result.
+     */
     private long executeCount(long fromMs, long toMs, String jobPattern, String extraWhere,
                               Set<String> excludedJobs, String branchPattern) {
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
@@ -1142,16 +1148,17 @@ public class MetricsStore {
      * the same name starts empty instead of inheriting it.
      */
     public void detachDeletedJob(String fullName, long deletedAtMs) {
+        // the names below it sort from fullName/ up to fullName0, '0' being the character after '/',
+        // so an index on job_name reads them as a range
         String sql = "UPDATE builds SET job_name = job_name || ? "
-                + "WHERE job_name = ? OR substr(job_name, 1, ?) = ?";
-        String prefix = fullName + "/";
+                + "WHERE job_name = ? OR (job_name >= ? AND job_name < ?)";
         try {
             int updated = writeRetryingWhenBusy(conn -> {
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setString(1, DELETED_MARKER + deletedAtMs);
                     ps.setString(2, fullName);
-                    ps.setInt(3, prefix.length());
-                    ps.setString(4, prefix);
+                    ps.setString(3, fullName + "/");
+                    ps.setString(4, fullName + "0");
                     return ps.executeUpdate();
                 }
             });
