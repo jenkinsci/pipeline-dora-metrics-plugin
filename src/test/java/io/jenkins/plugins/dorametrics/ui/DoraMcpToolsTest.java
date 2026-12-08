@@ -257,9 +257,13 @@ class DoraMcpToolsTest {
             assertTrue(overview.contains("deployments per day") && overview.contains("milliseconds")
                     && overview.contains("percent from 0 to 100"), overview);
             String pipelines = tools.get("getDoraPipelineRankings").getString("description");
-            assertTrue(pipelines.contains("at least 3 finished builds") && pipelines.contains("negative percent"), pipelines);
+            assertTrue(pipelines.contains("at least 3 finished builds") && pipelines.contains("negative percent")
+                    && pipelines.contains("aborted or not built are left out")
+                    && pipelines.contains("only jobs that failed"), pipelines);
             String stages = tools.get("getDoraStageRankings").getString("description");
-            assertTrue(stages.contains("grouped by name across jobs") && stages.contains("longer than 200 characters"), stages);
+            assertTrue(stages.contains("grouped by name across jobs") && stages.contains("longer than 200 characters")
+                    && stages.contains("aborted or not built are left out")
+                    && stages.contains("only stages that failed"), stages);
             JSONObject trends = tools.get("getDoraTrends");
             assertTrue(trends.getString("description").contains("more than 366 days is refused"), trends.toString());
             String job = trends.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("job").getString("description");

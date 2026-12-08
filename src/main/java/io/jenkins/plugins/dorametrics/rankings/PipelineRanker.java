@@ -56,6 +56,7 @@ public class PipelineRanker {
         List<MetricsStore.JobStats> stats = store.getJobStats(fromMs, toMs, limit, "failure_rate DESC", excludedJobs);
         List<RankedPipeline> ranked = new ArrayList<>();
         for (MetricsStore.JobStats s : stats) {
+            if (s.failureCount == 0) continue; // never failed
             double failureRate = s.buildCount > 0 ? (double) s.failureCount / s.buildCount * 100 : 0;
             ranked.add(new RankedPipeline(s.jobName, failureRate,
                     String.format(Locale.ROOT, "%.1f%%", failureRate), s.buildCount));
@@ -94,11 +95,7 @@ public class PipelineRanker {
         List<RankedPipeline> ranked = new ArrayList<>();
 
         for (Map.Entry<String, List<BuildRecord>> entry : byJob.entrySet()) {
-            // An aborted or skipped run says nothing about whether the pipeline passes, so
-            // only runs that finished with a result count as flips.
-            List<BuildRecord> builds = entry.getValue().stream()
-                    .filter(PipelineRanker::finishedWithAResult)
-                    .collect(Collectors.toList());
+            List<BuildRecord> builds = entry.getValue();
             if (builds.size() < 3) continue;
 
             builds.sort(Comparator.comparingLong(b -> b.timestamp));
@@ -133,6 +130,7 @@ public class PipelineRanker {
         List<MetricsStore.StageStats> stats = store.getStageStats(fromMs, toMs, limit, "failure_rate DESC", excludedJobs);
         List<RankedStage> ranked = new ArrayList<>();
         for (MetricsStore.StageStats s : stats) {
+            if (s.failureCount == 0) continue; // never failed
             double failureRate = s.totalRuns > 0 ? (double) s.failureCount / s.totalRuns * 100 : 0;
             ranked.add(new RankedStage(s.stageName, failureRate,
                     String.format(Locale.ROOT, "%.1f%%", failureRate), s.totalRuns));
@@ -145,8 +143,13 @@ public class PipelineRanker {
         return "SUCCESS".equals(build.result) || "UNSTABLE".equals(build.result) || "FAILURE".equals(build.result);
     }
 
+    /**
+     * An aborted or skipped run says nothing about how long the pipeline takes or whether it
+     * passes, so only runs that finished with a result count.
+     */
     private Map<String, List<BuildRecord>> groupByJob(long fromMs, long toMs) {
         return store.getAllBuilds(fromMs, toMs, excludedJobs).stream()
+                .filter(PipelineRanker::finishedWithAResult)
                 .collect(Collectors.groupingBy(b -> b.jobName));
     }
 

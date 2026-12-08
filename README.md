@@ -28,10 +28,13 @@ Lead time is worked out per job from that job's own changelogs. A deploy job tha
 ![Pipeline Rankings and Stage Analytics](docs/dora-rankings-stages.png)
 
 - Slowest pipelines by average duration
-- Most failing pipelines by failure rate
+- Most failing pipelines by failure rate, only those with a failed build
 - Most improved: the biggest drop in average duration against the period of the same length just before, faster jobs only
 - Flakiest pipelines: how often the result flips from one finished build to the next, from three builds up
-- Slowest and most failing stages across all pipelines
+- Slowest stages across all pipelines
+- Most failing stages, only those with a failed run
+- Aborted and not built runs are left out of every ranking, the stage rankings too
+- The job tab and the duration chart still count every run
 
 **Per-Job Metrics**
 

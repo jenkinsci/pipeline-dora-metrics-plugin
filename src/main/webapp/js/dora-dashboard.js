@@ -238,9 +238,11 @@ function cell(row, text) {
     return td;
 }
 
+// Most failing lists only what failed, so an empty one says so rather than looking like missing data
 function emptyRow(tbody) {
     var tr = document.createElement('tr');
-    var td = cell(tr, 'Nothing to list for this period.');
+    var failing = tbody.id === 'rank-failing' || tbody.id === 'stage-failing';
+    var td = cell(tr, failing ? 'Nothing failed in this period.' : 'Nothing to list for this period.');
     td.colSpan = 4;
     td.className = 'dora-empty';
     tbody.appendChild(tr);
