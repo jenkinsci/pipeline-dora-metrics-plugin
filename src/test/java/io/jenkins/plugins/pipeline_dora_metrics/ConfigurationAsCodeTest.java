@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The example Configuration as Code file applies, setting by setting. */
@@ -43,5 +46,23 @@ class ConfigurationAsCodeTest {
         assertTrue(config.shouldTrackJob("api-prod"));
         assertFalse(config.shouldTrackJob("api-scratch"));
         assertFalse(config.shouldTrackJob("api-staging"));
+    }
+
+    @Test
+    void aFileThatStillSetsTheProductionJobLabelApplies() {
+        ConfigurationAsCode.get().configure(getClass().getResource("production-job-label.yml").toExternalForm());
+
+        assertEquals(90, DoraGlobalConfiguration.get().getRetentionDays());
+    }
+
+    @Test
+    void anExportLeavesTheProductionJobLabelOut() throws Exception {
+        ConfigurationAsCode.get().configure(getClass().getResource("production-job-label.yml").toExternalForm());
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ConfigurationAsCode.get().export(out);
+        String yaml = out.toString(StandardCharsets.UTF_8);
+        assertTrue(yaml.contains("retentionDays: 90"), yaml);
+        assertFalse(yaml.contains("productionJobLabel"), yaml);
     }
 }

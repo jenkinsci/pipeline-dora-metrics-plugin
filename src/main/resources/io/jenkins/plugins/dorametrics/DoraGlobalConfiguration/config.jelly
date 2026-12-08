@@ -34,11 +34,11 @@
             <f:number default="365"/>
         </f:entry>
         <f:entry title="Build History Import (days)" field="historyImportDays"
-                 description="How much existing build history to import. Capped at the retention window. Imported once per instance, after installing or upgrading, and again whenever the import is run from the dashboard.">
+                 description="How much existing build history to import. Capped at the retention window. Imported once, the first time version 54 or later runs, and again whenever the import is run from the dashboard.">
             <f:number default="30"/>
         </f:entry>
         <f:entry title="Dashboard Top N" field="dashboardTopN"
-                 description="Number of pipelines to show in each ranking.">
+                 description="Rows in each ranking, pipelines and stages.">
             <f:number default="10"/>
         </f:entry>
         <f:entry title="Show Deleted Pipelines in Rankings" field="showDeletedPipelinesInRankings"
@@ -48,7 +48,7 @@
 
         <f:optionalBlock title="Enable Cloud Storage Export" field="exportEnabled" checked="${instance.exportEnabled}" inline="true">
             <f:entry title="Export Interval (hours)" field="exportIntervalHours"
-                     description="How often to push backup snapshots to cloud storage.">
+                     description="How often to send the builds finished since the last successful export.">
                 <f:number default="24"/>
             </f:entry>
             <f:dropdownDescriptorSelector title="Storage Type" field="exportStorage"

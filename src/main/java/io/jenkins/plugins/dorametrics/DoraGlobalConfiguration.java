@@ -25,7 +25,9 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     private String excludedJobPattern = "";
     private String productionBranchPattern = "main|master";
     private String productionFolders = "";
-    private String productionJobLabel = "dora-production";
+    /** Not used. Transient, so a saved value is still read without an old data warning and is not written back. */
+    @Deprecated
+    private transient String productionJobLabel;
     private boolean trackAllBranches = true;
     private boolean ignoreDisabledPipelines = false;
     private int retentionDays = 365;
@@ -95,7 +97,6 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         this.excludedJobPattern = validateRegex(json.optString("excludedJobPattern", ""), "");
         this.productionBranchPattern = validateRegex(json.optString("productionBranchPattern", "main|master"), "main|master");
         this.productionFolders = json.optString("productionFolders", "");
-        this.productionJobLabel = json.optString("productionJobLabel", "dora-production");
         this.trackAllBranches = json.optBoolean("trackAllBranches", true);
         this.ignoreDisabledPipelines = json.optBoolean("ignoreDisabledPipelines", false);
         this.retentionDays = Math.max(1, json.optInt("retentionDays", 365));
@@ -349,8 +350,16 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     public String getProductionFolders() { return productionFolders; }
     public void setProductionFolders(String v) { this.productionFolders = v; }
 
-    public String getProductionJobLabel() { return productionJobLabel; }
-    public void setProductionJobLabel(String v) { this.productionJobLabel = v; }
+    /**
+     * Not used. Configuration as code knows a property only through its getter, and by default
+     * rejects a key it does not know or one whose setter is deprecated, so YAML that still sets
+     * this one keeps loading through the pair. A null value leaves it out of an export.
+     */
+    @Deprecated
+    public String getProductionJobLabel() { return null; }
+
+    /** Ignores the value. Not annotated deprecated, see {@link #getProductionJobLabel()}. */
+    public void setProductionJobLabel(String v) { }
 
     public boolean isTrackAllBranches() { return trackAllBranches; }
     public void setTrackAllBranches(boolean v) { this.trackAllBranches = v; }
@@ -378,8 +387,10 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
      */
     public void markHistoryImportDone() { this.historyImportDone = true; save(); }
 
-    public int getDashboardTopN() { return dashboardTopN; }
-    public void setDashboardTopN(int v) { this.dashboardTopN = v; }
+    /** At least one, also for a value saved before the setter clamped it. */
+    public int getDashboardTopN() { return Math.max(1, dashboardTopN); }
+    /** At least one, as the form already makes it. Configuration as code reaches the setter without the form. */
+    public void setDashboardTopN(int v) { this.dashboardTopN = Math.max(1, v); }
 
     public boolean isShowDeletedPipelinesInRankings() { return showDeletedPipelinesInRankings; }
     public void setShowDeletedPipelinesInRankings(boolean v) { this.showDeletedPipelinesInRankings = v; }

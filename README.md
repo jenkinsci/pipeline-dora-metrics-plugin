@@ -185,16 +185,16 @@ Navigate to **Manage Jenkins > System** and scroll to the **Pipeline DORA Metric
 A job is tracked when its full name matches **Production Job Pattern** or sits under one of the **Production Folders**, and does not match **Excluded Job Pattern**. With the default pattern `.*` every job is tracked and the folders add nothing. With a narrower pattern, the folders bring their jobs in on top of it. The filters apply when a build is recorded and again when data is read, so narrowing them hides stored builds without deleting them.
 
 **Build History Import:**
-The import runs once per instance, not once per fresh install. An instance that already had
-the plugin and upgrades to this version has nothing recorded from before the upgrade either,
-so it imports roughly five minutes after restarting. Builds already in the store are skipped,
-so on an instance that has been collecting for a while the run finds little to do.
+The import runs once per instance, the first time version 54 or later runs, not once per
+fresh install. An instance that upgrades from an earlier version imports too, roughly five
+minutes after that restart. Later upgrades do not import again. Builds already in the store
+are skipped, so on an instance that has been collecting for a while the run finds little to do.
 
 - **Build History Import (days):** How much existing build history to import. Default: `30`. Capped at the retention window, so it never imports builds the next cleanup would delete. This is not the same as the dashboard date range: the range only displays what has already been imported, so asking the dashboard for a year while this is set to 30 shows thirty days of data and nothing behind it. The import runs once on its own. To cover more history later, raise this and use **Import history** on the dashboard.
 
 **Data and dashboard:**
 - **Data Retention (days):** Builds older than this are deleted, checked every hour. Default: `365`. The database file keeps its size after a cleanup and reuses the space.
-- **Dashboard Top N:** Rows in each ranking. Default: `10`.
+- **Dashboard Top N:** Rows in each ranking, pipelines and stages. Default: `10`.
 - **Show Deleted Pipelines in Rankings:** Off by default. When on, the four pipeline rankings also show administrators deleted pipelines, such as branches removed by branch indexing. Such a row has no link, because the job page is gone, and is marked deleted with a date and time in the viewer's time zone. That time is when the plugin set the history aside. It is usually when the job was deleted, but history left from before can also be set aside when a new job takes the name. A pipeline deleted twice shows as two rows. The job filters still apply, **Ignore Disabled Pipelines** does not hide these rows, and they take places in **Dashboard Top N**. Other users never see them. In `/dora-api/pipelines` such a row has `"deleted": true` and `"deleted_at"` in milliseconds, and its `job` name works in `/dora-api/trends?job=`.
 
 **Cloud Export:** When enabled, sends the builds finished since the last successful export, with their stages, to an S3-compatible bucket or an HTTP endpoint every **Export Interval (hours)**, default `24`. Credentials come from the Jenkins credentials store.

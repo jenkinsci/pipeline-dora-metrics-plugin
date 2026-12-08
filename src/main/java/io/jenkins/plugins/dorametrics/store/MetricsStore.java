@@ -841,7 +841,6 @@ public class MetricsStore {
         return avgLeadTimeMs(fromMs, toMs, jobPattern, excludedJobs, null);
     }
 
-    /** As above, over builds on a branch matching {@code branchPattern} only, or all when it is null. */
     /**
      * Average lead time of the successful builds in the window, as the time from the earliest
      * commit that build deployed until it finished. A changelog only lists what changed since
@@ -1096,28 +1095,14 @@ public class MetricsStore {
     }
 
     /**
-     * Convert simple regex patterns to SQLite GLOB patterns.
-     * Handles common cases: .* -> *, .+ -> ?*, literal strings.
-     */
-    static String regexToGlob(String regex) {
-        if (regex == null || ".*".equals(regex)) return "*";
-        // Handle Pattern.quote() output: ^\Qliteral\E$
-        if (regex.startsWith("^\\Q") && regex.endsWith("\\E$")) {
-            return regex.substring(3, regex.length() - 3);
-        }
-        return regex
-                .replace(".*", "*")
-                .replace(".+", "?*")
-                .replace("\\.", ".");
-    }
-
-    /**
      * Moves a job's records to its new name. Rows already stored under the new name
      * belong to a job that is gone, since the name was free until now, so they are
      * detached first, in the same transaction, instead of being merged into this
      * job's history or making the rename fail on the unique key.
+     *
+     * @return whether the rename went through; a failed one is rolled back and logged here
      */
-    public void renameJob(String oldName, String newName) {
+    public boolean renameJob(String oldName, String newName) {
         long now = System.currentTimeMillis();
         try {
             int moved = writeRetryingWhenBusy(conn -> {
@@ -1140,8 +1125,10 @@ public class MetricsStore {
                 }
             });
             LOGGER.fine("Renamed " + moved + " build records from " + oldName + " to " + newName);
+            return true;
         } catch (SQLException e) {
             LOGGER.log(Level.WARNING, "Failed to rename job: " + oldName + " -> " + newName, e);
+            return false;
         }
     }
 

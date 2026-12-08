@@ -6,14 +6,19 @@ import org.htmlunit.html.DomElement;
 import org.htmlunit.html.HtmlPage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.jvnet.hudson.test.LogRecorder;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.JenkinsRule.WebClient;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.TestStores;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.nio.file.Path;
 import java.util.List;
+import java.util.logging.Level;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -50,6 +55,31 @@ class DoraDashboardActionTest {
         assertNotNull(action.getFlakiestPipelines());
         assertNotNull(action.getSlowestStages());
         assertNotNull(action.getMostFailingStages());
+    }
+
+    @Test
+    void aRankingThatFailsSaysSoInTheLog(@TempDir Path dir) {
+        MetricsStore.setInstance(TestStores.withFailingRankings(dir));
+        try (LogRecorder logs = new LogRecorder().record(DoraDashboardAction.class, Level.WARNING).capture(10)) {
+            DoraDashboardAction action = new DoraDashboardAction();
+            assertTrue(action.getSlowestPipelines().isEmpty());
+            assertTrue(action.getMostFailingPipelines().isEmpty());
+            assertTrue(action.getMostImprovedPipelines().isEmpty());
+            assertTrue(action.getFlakiestPipelines().isEmpty());
+            assertTrue(action.getSlowestStages().isEmpty());
+            assertTrue(action.getMostFailingStages().isEmpty());
+
+            assertEquals(List.of(
+                    "Could not rank Slowest Pipelines for the dashboard",
+                    "Could not rank Most Failing Pipelines for the dashboard",
+                    "Could not rank Most Improved Pipelines for the dashboard",
+                    "Could not rank Flakiest Pipelines for the dashboard",
+                    "Could not rank Slowest Stages for the dashboard",
+                    "Could not rank Most Failing Stages for the dashboard"), logs.getMessages());
+            assertTrue(logs.getRecords().stream().allMatch(r -> r.getThrown() instanceof IllegalStateException));
+        } finally {
+            MetricsStore.setInstance(null);
+        }
     }
 
     @Test

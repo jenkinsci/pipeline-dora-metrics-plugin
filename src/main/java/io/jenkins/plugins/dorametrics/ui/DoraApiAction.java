@@ -28,6 +28,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import static io.jenkins.plugins.dorametrics.util.JsonValues.orNull;
+
 /**
  * REST API at /dora-api/ for DORA metrics data.
  */
@@ -318,8 +320,8 @@ public class DoraApiAction implements RootAction {
             j.put("timestamp", b.timestamp);
             j.put("duration_ms", b.durationMs);
             j.put("result", b.result);
-            j.put("trigger", b.triggerType);
-            j.put("branch", b.branch);
+            j.put("trigger", orNull(b.triggerType));
+            j.put("branch", orNull(b.branch));
             arr.add(j);
         }
 
@@ -353,11 +355,6 @@ public class DoraApiAction implements RootAction {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         int max = Math.max(100, config != null ? config.getDashboardTopN() : 10);
         return DurationFormatter.parseLimit(limitParam, 10, max);
-    }
-
-    /** A JSON null for a missing value; putting a Java null would drop the key instead. */
-    private static Object orNull(Object value) {
-        return value == null ? net.sf.json.JSONNull.getInstance() : value;
     }
 
     static String escapeCsv(String value) {

@@ -76,35 +76,43 @@ public class DoraDashboardAction implements RootAction {
     }
 
     public List<RankedPipeline> getSlowestPipelines() {
-        try { return topVisible(new PipelineRanker().slowestPipelines(thirtyDaysAgo(), now(), Integer.MAX_VALUE)); }
-        catch (Exception e) { return java.util.Collections.emptyList(); }
+        return orEmpty("Slowest Pipelines",
+                () -> topVisible(new PipelineRanker().slowestPipelines(thirtyDaysAgo(), now(), Integer.MAX_VALUE)));
     }
 
     public List<RankedPipeline> getMostFailingPipelines() {
-        try { return topVisible(new PipelineRanker().mostFailingPipelines(thirtyDaysAgo(), now(), Integer.MAX_VALUE)); }
-        catch (Exception e) { return java.util.Collections.emptyList(); }
+        return orEmpty("Most Failing Pipelines",
+                () -> topVisible(new PipelineRanker().mostFailingPipelines(thirtyDaysAgo(), now(), Integer.MAX_VALUE)));
     }
 
     public List<RankedPipeline> getMostImprovedPipelines() {
-        try {
+        return orEmpty("Most Improved Pipelines", () -> {
             long n = now(); long ago = thirtyDaysAgo();
             return topVisible(new PipelineRanker().mostImproved(ago, n, ago - (30L * 86400_000), ago, Integer.MAX_VALUE));
-        } catch (Exception e) { return java.util.Collections.emptyList(); }
+        });
     }
 
     public List<RankedPipeline> getFlakiestPipelines() {
-        try { return topVisible(new PipelineRanker().flakiestPipelines(thirtyDaysAgo(), now(), Integer.MAX_VALUE)); }
-        catch (Exception e) { return java.util.Collections.emptyList(); }
+        return orEmpty("Flakiest Pipelines",
+                () -> topVisible(new PipelineRanker().flakiestPipelines(thirtyDaysAgo(), now(), Integer.MAX_VALUE)));
     }
 
     public List<RankedStage> getSlowestStages() {
-        try { return new PipelineRanker().slowestStages(thirtyDaysAgo(), now(), getTopN()); }
-        catch (Exception e) { return java.util.Collections.emptyList(); }
+        return orEmpty("Slowest Stages", () -> new PipelineRanker().slowestStages(thirtyDaysAgo(), now(), getTopN()));
     }
 
     public List<RankedStage> getMostFailingStages() {
-        try { return new PipelineRanker().mostFailingStages(thirtyDaysAgo(), now(), getTopN()); }
-        catch (Exception e) { return java.util.Collections.emptyList(); }
+        return orEmpty("Most Failing Stages", () -> new PipelineRanker().mostFailingStages(thirtyDaysAgo(), now(), getTopN()));
+    }
+
+    /** The ranking, or an empty one when it cannot be worked out, with the reason in the log. */
+    private static <T> List<T> orEmpty(String name, Supplier<List<T>> ranking) {
+        try {
+            return ranking.get();
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.WARNING, "Could not rank " + name + " for the dashboard", e);
+            return java.util.Collections.emptyList();
+        }
     }
 
     /**

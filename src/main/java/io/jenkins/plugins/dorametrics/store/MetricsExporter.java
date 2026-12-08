@@ -11,8 +11,9 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.TimeZone;
 import java.util.List;
-import java.util.logging.Level;
 import java.util.logging.Logger;
+
+import static io.jenkins.plugins.dorametrics.util.JsonValues.orNull;
 
 /**
  * Builds metrics snapshots and delegates upload to the configured storage backend.
@@ -21,21 +22,6 @@ import java.util.logging.Logger;
 public class MetricsExporter {
 
     private static final Logger LOGGER = Logger.getLogger(MetricsExporter.class.getName());
-
-    /**
-     * Export a snapshot of the last 24 hours to the configured storage backend, logging rather
-     * than throwing if it fails.
-     */
-    public static void exportDailySnapshot() {
-        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
-        if (config == null || !config.isExportEnabled()) return;
-        long now = System.currentTimeMillis();
-        try {
-            exportFinishedBetween(now - 86400_000, now);
-        } catch (Exception e) {
-            LOGGER.log(Level.WARNING, "Failed to export metrics snapshot", e);
-        }
-    }
 
     /**
      * Exports the builds that finished after {@code afterMs} and up to {@code untilMs}, to a
@@ -100,8 +86,8 @@ public class MetricsExporter {
             bj.put("timestamp", b.timestamp);
             bj.put("duration_ms", b.durationMs);
             bj.put("result", b.result);
-            bj.put("trigger", b.triggerType);
-            bj.put("branch", b.branch);
+            bj.put("trigger", orNull(b.triggerType));
+            bj.put("branch", orNull(b.branch));
 
             JSONArray stagesArr = new JSONArray();
             for (MetricsStore.StageRecord s : stagesByBuild.getOrDefault(b.id, java.util.Collections.emptyList())) {
