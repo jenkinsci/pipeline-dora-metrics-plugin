@@ -126,7 +126,7 @@ A `RunListener` records every build of a tracked job when it finishes, Pipeline 
 - Job name, build number, timestamp, duration, result
 - Trigger type: USER, UPSTREAM, TIMER, SCM, REMOTE or OTHER from the first cause, or UNKNOWN when there is none
 - Branch name, in full, from the build's environment
-- Stage-level duration and result for each pipeline stage
+- Duration and result of each pipeline stage that ran. The result is SUCCESS, UNSTABLE, FAILURE, ABORTED or NOT_BUILT. A stage Declarative skipped is not recorded, and a parallel branch holding just one stage is recorded once, as that stage
 - SCM commit data for lead time calculation
 
 **Storage:** about 0.5 KB per build with five stages and two commits, measured on a compacted database of 1,538 builds. Stages and commits are most of it, so a build without them takes less. 100 builds a day come to about 18 MB a year.
