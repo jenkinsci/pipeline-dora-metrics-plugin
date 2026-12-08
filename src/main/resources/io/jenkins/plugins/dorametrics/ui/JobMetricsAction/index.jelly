@@ -6,7 +6,7 @@
 
         <div class="job-dora">
             <h2>DORA Metrics</h2>
-            <div class="subtitle">${it.jobName} | Last 30 days</div>
+            <div class="subtitle">${it.jobName} | ${it.periodLabel}</div>
 
             <div class="dora-cards">
                 <l:card title="Total Builds">

@@ -255,7 +255,8 @@ class DoraMcpToolsTest {
             String overview = tools.get("getDoraOverview").getString("description");
             assertTrue(overview.contains("There is no job filter."), overview);
             assertTrue(overview.contains("deployments per day") && overview.contains("milliseconds")
-                    && overview.contains("percent from 0 to 100"), overview);
+                    && overview.contains("percent from 0 to 100")
+                    && overview.contains("leaving out the days older than Data Retention"), overview);
             String pipelines = tools.get("getDoraPipelineRankings").getString("description");
             assertTrue(pipelines.contains("at least 3 finished builds") && pipelines.contains("negative percent"), pipelines);
             String stages = tools.get("getDoraStageRankings").getString("description");

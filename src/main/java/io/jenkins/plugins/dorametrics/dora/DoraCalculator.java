@@ -65,9 +65,19 @@ public class DoraCalculator {
     }
 
     /**
-     * Deployment Frequency: successful deploys per day.
+     * Deployment Frequency: successful deploys per day of the period, leaving out the days older
+     * than Data Retention. No builds are left from those days, which is not the same as no deployments.
      */
     public DoraMetric deploymentFrequency(long fromMs, long toMs, String jobPattern) {
+        if (config != null) {
+            // moved by whole days, rounded up, so it starts inside retention and the same period
+            // keeps the same length; a minute of slack keeps days=N at exactly the days kept
+            long pastRetention = System.currentTimeMillis() - config.getRetentionDays() * 86400_000L
+                    - 60_000 - fromMs;
+            if (pastRetention > 0) {
+                fromMs += (pastRetention + 86400_000 - 1) / 86400_000 * 86400_000;
+            }
+        }
         long successCount = store.countSuccessfulBuilds(fromMs, toMs, jobPattern, excludedJobs, branchPattern());
         double days = Math.max(1, (toMs - fromMs) / (double) 86400_000);
         double frequency = successCount / days;

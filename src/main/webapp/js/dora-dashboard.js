@@ -198,7 +198,8 @@ function setRangeNote(text) {
 function showRangeNote(retentionDays) {
     var back = currentRange.from ? daysSince(currentRange.from) : currentRange.days;
     setRangeNote(retentionDays && back > retentionDays
-        ? 'Only the last ' + retentionDays + ' days are kept (Data Retention), so earlier days show nothing.'
+        ? 'Only the last ' + retentionDays + ' days are kept (Data Retention), so earlier days show nothing. '
+            + 'Deployment Frequency is per day over those ' + retentionDays + ' days.'
         : '');
     showImprovedNote(retentionDays);
 }
