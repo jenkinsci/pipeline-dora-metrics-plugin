@@ -13,18 +13,25 @@ import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import org.jenkinsci.plugins.workflow.actions.ErrorAction;
 import org.jenkinsci.plugins.workflow.actions.LabelAction;
+import org.jenkinsci.plugins.workflow.actions.TagsAction;
+import org.jenkinsci.plugins.workflow.actions.ThreadNameAction;
 import org.jenkinsci.plugins.workflow.actions.TimingAction;
+import org.jenkinsci.plugins.workflow.actions.WarningAction;
 import org.jenkinsci.plugins.workflow.cps.nodes.StepEndNode;
 import org.jenkinsci.plugins.workflow.cps.nodes.StepStartNode;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
+import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.graphanalysis.DepthFirstScanner;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.steps.FlowInterruptedException;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -38,6 +45,10 @@ import java.util.logging.Logger;
 final class BuildRecorder {
 
     private static final Logger LOGGER = Logger.getLogger(BuildRecorder.class.getName());
+
+    /** The tag Declarative sets on a stage's start node, and the start of its values for a skipped stage. */
+    private static final String STAGE_STATUS_TAG = "STAGE_STATUS";
+    private static final String SKIPPED_PREFIX = "SKIPPED_";
 
     private BuildRecorder() {
     }
@@ -156,23 +167,24 @@ final class BuildRecorder {
             // name can run several times in one build (parallel branches, a matrix, a loop).
             List<StepEndNode> stageEnds = new ArrayList<>();
             for (FlowNode node : allNodes) {
-                if (node instanceof StepEndNode endNode && isStageOrBranch(endNode.getStartNode())) {
+                if (node instanceof StepEndNode endNode && isStageOrBranch(endNode.getStartNode())
+                        && !isOnlyItsStage(endNode)) {
                     stageEnds.add(endNode);
                 }
             }
 
+            Map<String, Result> warnings = worstWarningInside(allNodes);
             for (StepEndNode endNode : stageEnds) {
                 StepStartNode startNode = endNode.getStartNode();
                 LabelAction label = startNode.getAction(LabelAction.class);
                 TimingAction startTiming = startNode.getAction(TimingAction.class);
                 TimingAction endTiming = endNode.getAction(TimingAction.class);
-                if (label == null || startTiming == null || endTiming == null) continue;
+                if (label == null || startTiming == null || endTiming == null || wasSkipped(startNode)) continue;
 
                 long duration = Math.max(0, endTiming.getStartTime() - startTiming.getStartTime());
-                boolean hasError = endNode.getAction(ErrorAction.class) != null;
+                Result result = stageResult(endNode, warnings.get(startNode.getId()));
 
-                stages.add(new MetricsStore.StageRow(label.getDisplayName(), duration,
-                        hasError ? "FAILURE" : "SUCCESS"));
+                stages.add(new MetricsStore.StageRow(label.getDisplayName(), duration, result.toString()));
             }
 
             LOGGER.fine("Collected " + stages.size() + " stages for " + run.getFullDisplayName());
@@ -182,12 +194,72 @@ final class BuildRecorder {
         return stages;
     }
 
+    /**
+     * Whether Declarative skipped the stage, for an earlier failure, a {@code when}, an unstable
+     * build or a restart. It tags the stage's labelled start node and still runs the block.
+     */
+    private static boolean wasSkipped(StepStartNode stageStart) {
+        String status = TagsAction.getTagValue(stageStart, STAGE_STATUS_TAG);
+        return status != null && status.startsWith(SKIPPED_PREFIX);
+    }
+
+    /**
+     * An error fails the stage, unless it is an interruption, which carries its own result,
+     * ABORTED for an abort, a timeout or failFast. Without an error the stage takes the worst
+     * warning inside it, which catchError and unstable leave.
+     */
+    private static Result stageResult(StepEndNode stageEnd, Result worstWarning) {
+        ErrorAction error = stageEnd.getAction(ErrorAction.class);
+        if (error != null) {
+            return error.getError() instanceof FlowInterruptedException interrupted
+                    ? interrupted.getResult() : Result.FAILURE;
+        }
+        return worstWarning != null ? worstWarning : Result.SUCCESS;
+    }
+
+    /** The worst warning result inside each block that holds one, by the block's start node id. */
+    private static Map<String, Result> worstWarningInside(List<FlowNode> nodes) {
+        Map<String, Result> worst = new HashMap<>();
+        for (FlowNode node : nodes) {
+            WarningAction warning = node.getAction(WarningAction.class);
+            if (warning == null) continue;
+            for (BlockStartNode block : node.iterateEnclosingBlocks()) {
+                worst.merge(block.getId(), warning.getResult(), (a, b) -> Result.combine(a, b));
+            }
+        }
+        return worst;
+    }
+
     /** A stage step or a branch of a parallel step, as opposed to a step that only carries a label. */
     private static boolean isStageOrBranch(StepStartNode startNode) {
         StepDescriptor descriptor = startNode.getDescriptor();
-        return startNode.getAction(org.jenkinsci.plugins.workflow.actions.ThreadNameAction.class) != null
+        return startNode.getAction(ThreadNameAction.class) != null
                 || descriptor == null
                 || "stage".equals(descriptor.getFunctionName());
+    }
+
+    /**
+     * Whether a parallel branch holds nothing but a stage of the same name. Declarative runs
+     * every parallel stage and matrix cell like that, and the stage's own row already says it all.
+     */
+    private static boolean isOnlyItsStage(StepEndNode branchEnd) {
+        ThreadNameAction branch = branchEnd.getStartNode().getAction(ThreadNameAction.class);
+        // a stage is two blocks, the step and the labelled body inside it
+        if (branch == null || !(lastInside(branchEnd) instanceof StepEndNode step)
+                || !(lastInside(step) instanceof StepEndNode body)) {
+            return false;
+        }
+        LabelAction stage = body.getStartNode().getAction(LabelAction.class);
+        return stage != null && branch.getThreadName().equals(stage.getDisplayName())
+                // only when that stage is recorded as a row itself, so nothing is lost
+                && isStageOrBranch(body.getStartNode())
+                && step.getStartNode().getParents().contains(branchEnd.getStartNode());
+    }
+
+    /** The last node inside a block, or null when the build's records lost it. */
+    private static FlowNode lastInside(StepEndNode end) {
+        List<FlowNode> parents = end.getParents();
+        return parents.isEmpty() ? null : parents.get(0);
     }
 
     private static String getBranch(Run<?, ?> run) {
