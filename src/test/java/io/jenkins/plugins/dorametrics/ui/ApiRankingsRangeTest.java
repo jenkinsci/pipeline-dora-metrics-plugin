@@ -75,4 +75,10 @@ class ApiRankingsRangeTest {
         assertEquals("deploy", stages.getJSONArray("slowest").getJSONObject(0).getString("stage"));
         assertEquals("deploy", stages.getJSONArray("most_failing").getJSONObject(0).getString("stage"));
     }
+
+    @Test
+    void pipelineRankingsSayHowManyDaysTheyCover() throws Exception {
+        assertEquals(7, get("dora-api/pipelines?days=7").optInt("period_days"));
+        assertEquals(31, get("dora-api/pipelines?from=2026-03-01&to=2026-03-31&tz=UTC").optInt("period_days"));
+    }
 }

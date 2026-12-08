@@ -73,7 +73,9 @@ public class DoraMcpTools implements McpServerExtension {
 
     @Tool(name = "getDoraPipelineRankings",
             description = "Four rankings of the jobs you can read over a period, each with up to limit jobs. "
-                    + "slowest is by average build duration. most_failing is by the share of builds that failed. "
+                    + "Runs that were aborted or not built are left out. "
+                    + "slowest is by average build duration. most_failing is by the share of builds that failed "
+                    + "and lists only jobs that failed. "
                     + "flakiest is by how often the result flipped from one build to the next, among jobs with "
                     + "at least 3 finished builds. most_improved compares the average duration with the period of "
                     + "the same length just before, and shows the change as a negative percent. "
@@ -97,6 +99,8 @@ public class DoraMcpTools implements McpServerExtension {
     @Tool(name = "getDoraStageRankings",
             description = "The slowest stages by average duration and the most failing stages by the share of runs "
                     + "that failed, over a period, each with up to limit stages from the jobs you can read. "
+                    + "Runs that were aborted or not built are left out, and most_failing lists only stages "
+                    + "that failed. "
                     + "Stages are grouped by name across jobs, so one row can hold the stages of several jobs. "
                     + "A stage name longer than " + MAX_STAGE_NAME + " characters is cut and ends in an ellipsis. "
                     + "Same JSON as GET /dora-api/stages otherwise." + AUTHORED,
