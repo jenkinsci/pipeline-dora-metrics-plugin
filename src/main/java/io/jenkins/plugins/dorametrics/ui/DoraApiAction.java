@@ -362,8 +362,8 @@ public class DoraApiAction implements RootAction {
 
     static String escapeCsv(String value) {
         if (value == null) return "";
-        // Prevent CSV injection
-        if (value.length() > 0 && "=+-@\t\r".indexOf(value.charAt(0)) >= 0) {
+        // Prevent CSV injection, full width = + - @ included
+        if (value.length() > 0 && "=+-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20".indexOf(value.charAt(0)) >= 0) {
             value = "'" + value;
         }
         // A semicolon is a separator too for spreadsheets in many locales
