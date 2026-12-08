@@ -43,6 +43,8 @@ button.dora-toggle:focus-visible { outline: 2px solid var(--focus-input-border, 
 /* loading, or not showing the chosen period after a failed load */
 .dora-loading, .dora-stale { opacity: 0.55; }
 .dora-empty { color: var(--text-color-secondary, #656d76); }
+/* the secondary colour alone is below 4.5:1 at this size in the light theme */
+.dora-deleted { margin-left: 2px; color: color-mix(in srgb, var(--text-color-secondary, #656d76) 70%, var(--text-color, #1f2328)); font-size: 12px; white-space: nowrap; }
 .dora-improved-note:not(:empty) { margin: 8px 0 0; color: var(--text-color-secondary, #656d76); font-size: 13px; }
 .dora-improved-note:empty { display: none; }
 

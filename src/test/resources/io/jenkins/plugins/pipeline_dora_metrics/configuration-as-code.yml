@@ -8,6 +8,7 @@ unclassified:
     ignoreDisabledPipelines: true
     retentionDays: 180
     dashboardTopN: 15
+    showDeletedPipelinesInRankings: true
     # Decimal thresholds go in quotes, as the JCasC export writes them: an unquoted
     # decimal such as 2.0 is skipped without an error.
     dfEliteThreshold: "2.0"

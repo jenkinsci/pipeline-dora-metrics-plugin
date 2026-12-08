@@ -33,6 +33,7 @@ class ConfigurationAsCodeTest {
         assertTrue(config.isIgnoreDisabledPipelines());
         assertEquals(180, config.getRetentionDays());
         assertEquals(15, config.getDashboardTopN());
+        assertTrue(config.isShowDeletedPipelinesInRankings());
         assertEquals(2.0, config.getDfEliteThreshold(), 0);
         assertEquals(43200, config.getLtEliteSeconds());
         assertEquals(43200, config.getMttrHighSeconds());

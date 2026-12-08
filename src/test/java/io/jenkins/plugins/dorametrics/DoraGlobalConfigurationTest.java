@@ -1,6 +1,8 @@
 package io.jenkins.plugins.dorametrics;
 
 import hudson.util.FormValidation;
+import org.htmlunit.html.HtmlCheckBoxInput;
+import org.htmlunit.html.HtmlForm;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
@@ -30,6 +32,7 @@ class DoraGlobalConfigurationTest {
         assertEquals(365, config.getRetentionDays());
         assertEquals(10, config.getDashboardTopN());
         assertFalse(config.isIgnoreDisabledPipelines());
+        assertFalse(config.isShowDeletedPipelinesInRankings());
     }
 
     @Test
@@ -42,6 +45,28 @@ class DoraGlobalConfigurationTest {
         config.setIgnoreDisabledPipelines(false);
         j.configRoundtrip();
         assertFalse(DoraGlobalConfiguration.get().isIgnoreDisabledPipelines());
+    }
+
+    @Test
+    void showDeletedPipelinesInRankingsRoundTrip() throws Exception {
+        // Tick and untick the box on the real Manage Jenkins > System form and save, so the value can
+        // only arrive through the jelly field and configure(). Each time it is read back from the
+        // saved file as a restart would, and the next form shows it.
+        HtmlForm form = j.createWebClient().goTo("configure").getFormByName("config");
+        HtmlCheckBoxInput box = form.getInputByName("_.showDeletedPipelinesInRankings");
+        assertFalse(box.isChecked());
+        box.setChecked(true);
+        j.submit(form);
+        assertTrue(DoraGlobalConfiguration.get().isShowDeletedPipelinesInRankings());
+        assertTrue(new DoraGlobalConfiguration().isShowDeletedPipelinesInRankings());
+
+        form = j.createWebClient().goTo("configure").getFormByName("config");
+        box = form.getInputByName("_.showDeletedPipelinesInRankings");
+        assertTrue(box.isChecked());
+        box.setChecked(false);
+        j.submit(form);
+        assertFalse(DoraGlobalConfiguration.get().isShowDeletedPipelinesInRankings());
+        assertFalse(new DoraGlobalConfiguration().isShowDeletedPipelinesInRankings());
     }
 
     @Test

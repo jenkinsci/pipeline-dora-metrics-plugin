@@ -3,6 +3,7 @@ package io.jenkins.plugins.dorametrics.ui;
 import hudson.model.FreeStyleProject;
 import hudson.model.Item;
 import hudson.model.User;
+import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.ui.McpTestClient.ToolResult;
 import io.jenkins.plugins.dorametrics.ui.McpTestClient.Transport;
@@ -401,7 +402,7 @@ class DoraMcpToolsTest {
                 ToolResult aliceStages = alice.call("getDoraStageRankings", args("days", 7));
                 assertFalse(aliceStages.isError(), aliceStages.text());
                 assertFalse(aliceStages.text().contains("old-package"), aliceStages.text());
-                // rankings link to the job, so a detached row is never ranked, not even for an administrator
+                // rankings link to the job, so by default a detached row is never ranked, not even for an administrator
                 ToolResult adminPipelines = admin.call("getDoraPipelineRankings", args("days", 7));
                 assertFalse(adminPipelines.isError(), adminPipelines.text());
                 assertFalse(adminPipelines.text().contains("old-app"), adminPipelines.text());
@@ -415,6 +416,20 @@ class DoraMcpToolsTest {
                 assertTrue(aliceTrends.text().contains(noSuchJob(detached)), aliceTrends.text());
                 assertEquals(missing.text().replace("no-such-app", "?"), aliceTrends.text().replace(detached, "?"),
                         transport + ": a detached job looks missing to alice");
+            }
+        }
+    }
+
+    @Test
+    void deletedJobsInTheRankingsAreAnsweredAsTheEndpointAnswersThem() throws Exception {
+        DoraGlobalConfiguration.get().setShowDeletedPipelinesInRankings(true);
+        for (Transport transport : Transport.values()) {
+            for (String user : new String[] {"admin", "alice"}) {
+                try (McpTestClient client = mcp(transport, user)) {
+                    assertSameAsRest(client, user, "getDoraPipelineRankings", args("days", 7), transport + " " + user);
+                    ToolResult result = client.call("getDoraPipelineRankings", args("days", 7));
+                    assertEquals("admin".equals(user), result.text().contains(detached), transport + " " + user + ": " + result.text());
+                }
             }
         }
     }
