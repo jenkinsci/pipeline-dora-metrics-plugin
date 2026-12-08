@@ -1,7 +1,9 @@
 package io.jenkins.plugins.dorametrics.ui;
 
 import hudson.model.RootAction;
+import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import jenkins.model.Jenkins;
+import net.sf.json.JSONNull;
 import net.sf.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,18 @@ class DoraApiActionTest {
     @BeforeEach
     void setUp(JenkinsRule rule) {
         j = rule;
+    }
+
+    @Test
+    void theJsonExportKeepsAMissingBranchAndTriggerAsNull() throws Exception {
+        MetricsStore.setInstance(null);
+        MetricsStore.getInstance().insertBuild("no-branch", 1, System.currentTimeMillis() - 60_000L, 1000, "SUCCESS", null, null);
+
+        JSONObject build = JSONObject.fromObject(j.createWebClient().goTo("dora-api/export?format=json", "application/json")
+                .getWebResponse().getContentAsString()).getJSONArray("builds").getJSONObject(0);
+
+        assertInstanceOf(JSONNull.class, build.get("branch"), build.toString());
+        assertInstanceOf(JSONNull.class, build.get("trigger"), build.toString());
     }
 
     @Test

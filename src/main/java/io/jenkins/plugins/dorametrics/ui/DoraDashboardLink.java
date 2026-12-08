@@ -4,7 +4,7 @@ import hudson.Extension;
 import hudson.model.ManagementLink;
 
 /**
- * Adds "DORA Metrics" link to the Jenkins sidebar under "Manage Jenkins".
+ * Adds a DORA Metrics entry to the Manage Jenkins page.
  */
 @Extension
 public class DoraDashboardLink extends ManagementLink {

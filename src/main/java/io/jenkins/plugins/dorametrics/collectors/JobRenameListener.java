@@ -45,8 +45,9 @@ public class JobRenameListener extends ItemListener {
     @Override
     public void onLocationChanged(Item item, String oldFullName, String newFullName) {
         try {
-            MetricsStore.getInstance().renameJob(oldFullName, newFullName);
-            LOGGER.info("DORA Metrics: renamed job data from " + oldFullName + " to " + newFullName);
+            if (MetricsStore.getInstance().renameJob(oldFullName, newFullName)) {
+                LOGGER.info("DORA Metrics: renamed job data from " + oldFullName + " to " + newFullName);
+            }
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "Failed to rename job metrics: " + oldFullName + " -> " + newFullName, e);
         }

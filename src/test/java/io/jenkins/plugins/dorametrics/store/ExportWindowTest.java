@@ -4,6 +4,8 @@ import hudson.model.Descriptor;
 import hudson.model.TaskListener;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.export.ExportStorageConfig;
+import net.sf.json.JSONNull;
+import net.sf.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
@@ -88,6 +90,18 @@ class ExportWindowTest {
         runTask(task);
         assertEquals(1, storage.bodies.size(), "the next run tries again");
         assertTrue(storage.bodies.get(0).contains("\"job\": \"app\""));
+    }
+
+    @Test
+    void aMissingBranchAndTriggerAreSentAsNull() throws Exception {
+        store.insertBuild("no-branch", 1, now - HOUR, 1000, "SUCCESS", null, null);
+
+        runTask();
+
+        assertEquals(1, storage.bodies.size());
+        JSONObject build = JSONObject.fromObject(storage.bodies.get(0)).getJSONArray("builds").getJSONObject(0);
+        assertInstanceOf(JSONNull.class, build.get("branch"), build.toString());
+        assertInstanceOf(JSONNull.class, build.get("trigger"), build.toString());
     }
 
     @Test

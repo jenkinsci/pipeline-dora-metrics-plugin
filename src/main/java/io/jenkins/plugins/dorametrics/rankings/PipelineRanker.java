@@ -19,7 +19,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Ranks pipelines by various criteria using optimized SQL aggregates.
+ * Ranks pipelines and stages. Slowest and most failing come from SQL aggregates, most improved
+ * and flakiest from the build rows grouped by job.
  */
 public class PipelineRanker {
 
@@ -70,19 +71,21 @@ public class PipelineRanker {
         Map<String, List<BuildRecord>> previous = groupByJob(previousFrom, previousTo);
         List<RankedPipeline> ranked = new ArrayList<>();
 
-        for (String jobName : current.keySet()) {
-            if (!previous.containsKey(jobName)) continue;
+        for (Map.Entry<String, List<BuildRecord>> entry : current.entrySet()) {
+            String jobName = entry.getKey();
+            List<BuildRecord> before = previous.get(jobName);
+            if (before == null) continue;
 
-            double currentAvg = current.get(jobName).stream()
+            double currentAvg = entry.getValue().stream()
                     .mapToLong(b -> b.durationMs).average().orElse(0);
-            double previousAvg = previous.get(jobName).stream()
+            double previousAvg = before.stream()
                     .mapToLong(b -> b.durationMs).average().orElse(0);
             if (previousAvg <= 0) continue;
 
             double improvement = ((previousAvg - currentAvg) / previousAvg) * 100;
             if (improvement <= 0) continue; // slower or unchanged is not an improvement
             ranked.add(new RankedPipeline(jobName, improvement,
-                    String.format(Locale.ROOT, "%+.1f%%", -improvement), current.get(jobName).size()));
+                    String.format(Locale.ROOT, "%+.1f%%", -improvement), entry.getValue().size()));
         }
 
         ranked.sort((a, b) -> Double.compare(b.value, a.value));

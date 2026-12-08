@@ -1,0 +1,4 @@
+unclassified:
+  doraGlobalConfiguration:
+    productionJobLabel: "dora-production"
+    retentionDays: 90

@@ -32,8 +32,8 @@ import java.util.logging.Logger;
  * Records one build's metrics: the build row, its commits, and, for a pipeline, its stages.
  *
  * <p>Shared by {@link BuildDataCollector}, which calls {@link #record(Run)} as each build
- * finishes. The planned build history import (issue #12) will call it once per build already
- * on disk, so both paths apply the same job filter and write the same data.
+ * finishes, and {@link BuildHistoryImporter}, which calls it once per build already on disk,
+ * so both paths apply the same job filter and write the same data.
  */
 final class BuildRecorder {
 

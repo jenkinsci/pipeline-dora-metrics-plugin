@@ -1,5 +1,7 @@
 package io.jenkins.plugins.dorametrics;
 
+import hudson.ExtensionList;
+import hudson.diagnosis.OldDataMonitor;
 import hudson.util.FormValidation;
 import org.htmlunit.html.HtmlCheckBoxInput;
 import org.htmlunit.html.HtmlForm;
@@ -7,6 +9,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -181,6 +187,47 @@ class DoraGlobalConfigurationTest {
         assertEquals(FormValidation.Kind.ERROR, config.doCheckDashboardTopN("0").kind);
         assertEquals(FormValidation.Kind.ERROR, config.doCheckDashboardTopN("-1").kind);
         assertEquals(FormValidation.Kind.OK, config.doCheckDashboardTopN("10").kind);
+    }
+
+    @Test
+    void dashboardTopNIsAtLeastOneWithoutTheFormToo() {
+        config.setDashboardTopN(0);
+        assertEquals(1, config.getDashboardTopN());
+        config.setDashboardTopN(-1);
+        assertEquals(1, config.getDashboardTopN());
+        config.setDashboardTopN(25);
+        assertEquals(25, config.getDashboardTopN());
+    }
+
+    @Test
+    void aSavedProductionJobLabelIsReadQuietlyAndNotWrittenBack() throws Exception {
+        config.save();
+        File file = new File(j.jenkins.getRootDir(), DoraGlobalConfiguration.class.getName() + ".xml");
+        assertTrue(file.isFile(), "the settings are saved where this test writes them");
+        String root = DoraGlobalConfiguration.class.getName();
+        Files.writeString(file.toPath(), "<?xml version='1.1' encoding='UTF-8'?>\n<" + root + ">\n"
+                + "  <productionJobLabel>dora-production</productionJobLabel>\n"
+                + "  <retentionDays>90</retentionDays>\n</" + root + ">\n", StandardCharsets.UTF_8);
+
+        config.load();
+        assertEquals(90, config.getRetentionDays(), "the rest of the file is read");
+        OldDataMonitor oldData = ExtensionList.lookupSingleton(OldDataMonitor.class);
+        assertFalse(oldData.getData().containsKey(config), "no old data warning: " + oldData.getData());
+
+        config.save();
+        assertFalse(Files.readString(file.toPath(), StandardCharsets.UTF_8).contains("productionJobLabel"));
+    }
+
+    @Test
+    void aSavedTopNBelowOneIsReadAsOne() throws Exception {
+        config.save();
+        File file = new File(j.jenkins.getRootDir(), DoraGlobalConfiguration.class.getName() + ".xml");
+        String root = DoraGlobalConfiguration.class.getName();
+        Files.writeString(file.toPath(), "<?xml version='1.1' encoding='UTF-8'?>\n<" + root + ">\n"
+                + "  <dashboardTopN>-1</dashboardTopN>\n</" + root + ">\n", StandardCharsets.UTF_8);
+
+        config.load();
+        assertEquals(1, config.getDashboardTopN());
     }
 
     @Test
