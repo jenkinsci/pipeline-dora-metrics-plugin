@@ -42,6 +42,10 @@ public class DoraCalculator {
         }
     }
 
+    /** One job's builds from oldest to newest: by start, then by number when they started together. */
+    private static final Comparator<BuildRecord> OLDEST_FIRST =
+            Comparator.comparingLong((BuildRecord b) -> b.timestamp).thenComparingInt(b -> b.buildNumber);
+
     private final MetricsStore store;
     private final DoraGlobalConfiguration config;
     // The jobs every calculation covers, resolved once per calculator.
@@ -202,6 +206,9 @@ public class DoraCalculator {
     /**
      * Every recovery among {@code builds} as {@code [start of the fixing build, time to restore]}:
      * from the first failure of a run of failures until the build that fixed it finished.
+     * Builds are taken in the order they finished and, as on the job page, the newest one
+     * decides: a failure that finishes after a newer build has passed opens nothing, and an
+     * older build that passes late does not fix a newer failure.
      */
     private List<long[]> restores(List<BuildRecord> builds, long fromMs) {
         Map<String, List<BuildRecord>> byJob = builds.stream()
@@ -211,18 +218,38 @@ public class DoraCalculator {
         List<long[]> restores = new ArrayList<>();
         for (Map.Entry<String, List<BuildRecord>> entry : byJob.entrySet()) {
             List<BuildRecord> jobBuilds = entry.getValue();
-            jobBuilds.sort(Comparator.comparingLong(b -> b.timestamp));
+            jobBuilds.sort(Comparator.comparingLong((BuildRecord b) -> b.timestamp + b.durationMs)
+                    .thenComparing(OLDEST_FIRST));
+            // a run of failures open before the window began before every build in it
             Long failureStart = openAtStart.get(entry.getKey());
+            BuildRecord newestFailure = null;
+            BuildRecord newestSuccess = null;
             for (BuildRecord build : jobBuilds) {
-                if (build.isFailure() && failureStart == null) {
-                    failureStart = build.timestamp;
-                } else if (build.isSuccess() && failureStart != null) {
-                    restores.add(new long[] {build.timestamp, build.timestamp + build.durationMs - failureStart});
-                    failureStart = null;
+                if (build.isFailure()) {
+                    if (newestSuccess != null && isNewer(newestSuccess, build)) {
+                        continue; // a newer build had already passed
+                    }
+                    failureStart = failureStart == null ? build.timestamp : Math.min(failureStart, build.timestamp);
+                    if (newestFailure == null || isNewer(build, newestFailure)) {
+                        newestFailure = build;
+                    }
+                } else if (build.isSuccess()) {
+                    if (newestSuccess == null || isNewer(build, newestSuccess)) {
+                        newestSuccess = build;
+                    }
+                    if (failureStart != null && (newestFailure == null || isNewer(build, newestFailure))) {
+                        restores.add(new long[] {build.timestamp, build.timestamp + build.durationMs - failureStart});
+                        failureStart = null;
+                        newestFailure = null;
+                    }
                 }
             }
         }
         return restores;
+    }
+
+    private static boolean isNewer(BuildRecord a, BuildRecord b) {
+        return OLDEST_FIRST.compare(a, b) > 0;
     }
 
     /**

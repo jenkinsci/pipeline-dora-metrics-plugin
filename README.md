@@ -9,7 +9,7 @@ A Jenkins plugin that works out the four DORA metrics and other pipeline metrics
 **DORA Metrics (All 4)**
 - Deployment Frequency: successful builds of tracked jobs per day of the period, leaving out the days older than Data Retention
 - Lead Time for Changes: from the earliest commit since the job's previous successful build to the end of the next successful build
-- Mean Time to Restore: from the start of a job's first failed build to the end of the build that fixed it. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted
+- Mean Time to Restore: from the start of a job's first failed build to the end of the first newer build that passed. As on the job page, the newest finished build decides, so a failure that finishes after a newer build has passed does not count, and an older build that passes late does not end a newer failure. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted
 - Change Failure Rate: failed builds as a share of successful, unstable and failed ones. Aborted builds are left out
 - Each one rated Elite, High, Medium or Low against thresholds you can change
 
