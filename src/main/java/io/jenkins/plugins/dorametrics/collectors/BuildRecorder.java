@@ -131,8 +131,8 @@ final class BuildRecorder {
                         withoutId++;
                         continue;
                     }
-                    commits.add(new MetricsStore.CommitRow(commitId,
-                            entry.getAuthor().getFullName(), entry.getTimestamp()));
+                    // lead time needs only the id and time, so the author is not read
+                    commits.add(new MetricsStore.CommitRow(commitId, entry.getTimestamp()));
                 }
             }
         } catch (Exception e) {

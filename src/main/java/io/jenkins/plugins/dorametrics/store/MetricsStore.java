@@ -330,6 +330,27 @@ public class MetricsStore {
             LOGGER.info("Pipeline DORA Metrics: database initialized");
         } catch (SQLException e) {
             LOGGER.log(Level.SEVERE, "Failed to initialize metrics database", e);
+            return;
+        }
+        clearCommitAuthors();
+    }
+
+    /**
+     * Clears the commit author names older releases stored. Nothing reads them. Runs on every
+     * start, not once, because an older release run again after a downgrade writes them again.
+     */
+    private void clearCommitAuthors() {
+        try {
+            int cleared = write(conn -> {
+                try (Statement stmt = conn.createStatement()) {
+                    return stmt.executeUpdate("UPDATE commits SET author = NULL WHERE author IS NOT NULL");
+                }
+            });
+            if (cleared > 0) {
+                LOGGER.info("Pipeline DORA Metrics: cleared the author names of " + cleared + " stored commits");
+            }
+        } catch (SQLException e) {
+            LOGGER.log(Level.WARNING, "Could not clear stored commit author names", e);
         }
     }
 
@@ -360,6 +381,7 @@ public class MetricsStore {
                     + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                     + "build_id INTEGER NOT NULL,"
                     + "commit_sha TEXT NOT NULL,"
+                    // never written, kept because older releases insert into it after a downgrade
                     + "author TEXT,"
                     + "timestamp INTEGER NOT NULL,"
                     + "FOREIGN KEY (build_id) REFERENCES builds(id)"
@@ -390,16 +412,20 @@ public class MetricsStore {
         }
     }
 
-    /** A commit to write alongside its build. */
+    /** A commit to write alongside its build, by id and time, which is all lead time needs. */
     public static final class CommitRow {
         final String sha;
-        final String author;
         final long timestamp;
 
-        public CommitRow(String sha, String author, long timestamp) {
+        public CommitRow(String sha, long timestamp) {
             this.sha = sha;
-            this.author = author;
             this.timestamp = timestamp;
+        }
+
+        /** @deprecated author names are not stored, use {@link #CommitRow(String, long)} */
+        @Deprecated
+        public CommitRow(String sha, String author, long timestamp) {
+            this(sha, timestamp);
         }
     }
 
@@ -478,12 +504,11 @@ public class MetricsStore {
                 }
                 if (commits != null && !commits.isEmpty()) {
                     try (PreparedStatement ps = conn.prepareStatement(
-                            "INSERT INTO commits (build_id, commit_sha, author, timestamp) VALUES (?, ?, ?, ?)")) {
+                            "INSERT INTO commits (build_id, commit_sha, timestamp) VALUES (?, ?, ?)")) {
                         for (CommitRow commit : commits) {
                             ps.setLong(1, buildId);
                             ps.setString(2, commit.sha);
-                            ps.setString(3, commit.author);
-                            ps.setLong(4, commit.timestamp);
+                            ps.setLong(3, commit.timestamp);
                             ps.addBatch();
                         }
                         ps.executeBatch();
@@ -555,21 +580,26 @@ public class MetricsStore {
         }
     }
 
-    public void insertCommit(long buildId, String sha, String author, long timestamp) {
-        String sql = "INSERT INTO commits (build_id, commit_sha, author, timestamp) VALUES (?, ?, ?, ?)";
+    public void insertCommit(long buildId, String sha, long timestamp) {
+        String sql = "INSERT INTO commits (build_id, commit_sha, timestamp) VALUES (?, ?, ?)";
         try {
             write(conn -> {
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setLong(1, buildId);
                     ps.setString(2, sha);
-                    ps.setString(3, author);
-                    ps.setLong(4, timestamp);
+                    ps.setLong(3, timestamp);
                     return ps.executeUpdate();
                 }
             });
         } catch (SQLException e) {
             LOGGER.log(Level.WARNING, "Failed to insert commit: " + sha, e);
         }
+    }
+
+    /** @deprecated author names are not stored, use {@link #insertCommit(long, String, long)} */
+    @Deprecated
+    public void insertCommit(long buildId, String sha, String author, long timestamp) {
+        insertCommit(buildId, sha, timestamp);
     }
 
     // === Read operations ===
