@@ -150,7 +150,7 @@ public class DoraDashboardAction implements RootAction {
 
     /**
      * Every tracked job. The job settings, folders included, are already applied through
-     * the excluded set every calculator is built with, so filtering again by the production
+     * the jobs every calculator is built to cover, so filtering again by the production
      * pattern alone would drop the jobs that only a production folder brings in.
      */
     private String getPattern() {

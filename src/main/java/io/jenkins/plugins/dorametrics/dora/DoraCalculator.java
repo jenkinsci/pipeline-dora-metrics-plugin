@@ -2,6 +2,7 @@ package io.jenkins.plugins.dorametrics.dora;
 
 import io.jenkins.plugins.dorametrics.JobVisibility;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
+import io.jenkins.plugins.dorametrics.store.JobScope;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
@@ -43,8 +44,8 @@ public class DoraCalculator {
 
     private final MetricsStore store;
     private final DoraGlobalConfiguration config;
-    // Jobs left out of every calculation, resolved once per calculator.
-    private final Set<String> excludedJobs;
+    // The jobs every calculation covers, resolved once per calculator.
+    private final JobScope scope;
     /** Set for a single job's figures, which can then be read by job name rather than by pattern. */
     private String onlyJob;
 
@@ -54,14 +55,18 @@ public class DoraCalculator {
 
     /** Constructor for testing with injected dependencies. */
     public DoraCalculator(MetricsStore store, DoraGlobalConfiguration config) {
-        this(store, config, JobVisibility.excludedForCurrentUser(config, store));
+        this(store, config, JobVisibility.scopeForCurrentUser(config, store));
     }
 
     /** Constructor with an explicit set of jobs to leave out. */
     public DoraCalculator(MetricsStore store, DoraGlobalConfiguration config, Set<String> excludedJobs) {
+        this(store, config, JobScope.excluding(excludedJobs));
+    }
+
+    private DoraCalculator(MetricsStore store, DoraGlobalConfiguration config, JobScope scope) {
         this.store = store;
         this.config = config;
-        this.excludedJobs = excludedJobs;
+        this.scope = scope;
     }
 
     /**
@@ -78,7 +83,7 @@ public class DoraCalculator {
                 fromMs += (pastRetention + 86400_000 - 1) / 86400_000 * 86400_000;
             }
         }
-        long successCount = store.countSuccessfulBuilds(fromMs, toMs, jobPattern, excludedJobs, branchPattern());
+        long successCount = store.countSuccessfulBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
         double days = Math.max(1, (toMs - fromMs) / (double) 86400_000);
         double frequency = successCount / days;
 
@@ -98,7 +103,7 @@ public class DoraCalculator {
      * Lead Time for Changes: avg time from commit to deploy.
      */
     public DoraMetric leadTimeForChanges(long fromMs, long toMs, String jobPattern) {
-        double avgMs = store.avgLeadTimeMs(fromMs, toMs, jobPattern, excludedJobs, branchPattern());
+        double avgMs = store.avgLeadTimeMs(fromMs, toMs, jobPattern, scope, branchPattern());
 
         if (avgMs <= 0) {
             return new DoraMetric("Lead Time for Changes", "N/A", DoraBand.NONE, 0);
@@ -150,12 +155,12 @@ public class DoraCalculator {
      * not-built builds deployed nothing, so they count toward neither.
      */
     public DoraMetric changeFailureRate(long fromMs, long toMs, String jobPattern) {
-        long total = store.countDeployments(fromMs, toMs, jobPattern, excludedJobs, branchPattern());
+        long total = store.countDeployments(fromMs, toMs, jobPattern, scope, branchPattern());
         if (total == 0) {
             return new DoraMetric("Change Failure Rate", "N/A", DoraBand.NONE, 0);
         }
 
-        long failures = store.countFailedBuilds(fromMs, toMs, jobPattern, excludedJobs, branchPattern());
+        long failures = store.countFailedBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
         double rate = (double) failures / total * 100;
 
         double cfrElite = config != null ? config.getCfrElitePercent() : 5.0;
@@ -178,7 +183,7 @@ public class DoraCalculator {
     private List<BuildRecord> buildsFor(long fromMs, long toMs, String jobPattern) {
         List<BuildRecord> builds = onlyJob != null
                 ? store.getBuilds(onlyJob, fromMs, toMs)
-                : store.getAllBuilds(fromMs, toMs, excludedJobs);
+                : store.getAllBuilds(fromMs, toMs, scope);
         if (!".*".equals(jobPattern) && jobPattern != null && !builds.isEmpty()) {
             java.util.regex.Pattern job = java.util.regex.Pattern.compile(jobPattern);
             builds = builds.stream()
@@ -201,7 +206,7 @@ public class DoraCalculator {
     private List<long[]> restores(List<BuildRecord> builds, long fromMs) {
         Map<String, List<BuildRecord>> byJob = builds.stream()
                 .collect(Collectors.groupingBy(b -> b.jobName));
-        Map<String, Long> openAtStart = store.failureStreaksOpenAt(fromMs, excludedJobs, branchPattern());
+        Map<String, Long> openAtStart = store.failureStreaksOpenAt(fromMs, scope, branchPattern());
 
         List<long[]> restores = new ArrayList<>();
         for (Map.Entry<String, List<BuildRecord>> entry : byJob.entrySet()) {
@@ -275,7 +280,7 @@ public class DoraCalculator {
             if (b.isFailure()) day.failures++;
             if (b.isSuccess() || b.isFailure() || "UNSTABLE".equals(b.result)) day.deploymentAttempts++;
         }
-        for (long[] lead : store.leadTimes(fromMs, toMs, jobPattern, excludedJobs, branchPattern())) {
+        for (long[] lead : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern())) {
             Day day = days.get(Instant.ofEpochMilli(lead[0]).atZone(zone).toLocalDate());
             if (day == null) continue;
             day.leadTimeTotal += lead[1];

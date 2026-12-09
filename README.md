@@ -250,6 +250,7 @@ io.jenkins.plugins.dorametrics/
 │   └── PipelineRanker          # Pipeline and stage rankings
 ├── store/
 │   ├── MetricsStore            # SQLite database, one shared connection for writes
+│   ├── JobScope                # The jobs a read covers, by name
 │   ├── NetworkStorageMonitor   # Manage Jenkins warning when the database is on network storage
 │   ├── MetricsExporter         # Builds snapshots, delegates upload to config
 │   ├── MetricsExportTask       # Scheduled export
@@ -275,7 +276,7 @@ io.jenkins.plugins.dorametrics/
 - The MCP tools run as the signed-in MCP user, with the same checks as the read-only API endpoints
 - The build history import endpoints require Jenkins ADMINISTER, and starting an import is POST only
 - The import status returns counters only, never job names
-- Dashboard rankings filtered by Item.READ (users only see jobs they can access)
+- Every figure, ranking and export covers only the jobs the user may read, from Jenkins' own job list, worked out on each request
 - Export credentials come from the Jenkins credentials store, encrypted at rest
 - SQL queries use parameterized statements (no SQL injection)
 - CSV export protects against CSV injection attacks

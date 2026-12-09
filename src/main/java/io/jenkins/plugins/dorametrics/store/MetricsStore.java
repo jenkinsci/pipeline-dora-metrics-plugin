@@ -599,15 +599,19 @@ public class MetricsStore {
 
     /** All builds in the window, leaving out the given job names. */
     public List<BuildRecord> getAllBuilds(long fromTimestamp, long toTimestamp, Set<String> excludedJobs) {
+        return getAllBuilds(fromTimestamp, toTimestamp, JobScope.excluding(excludedJobs));
+    }
+
+    /** All builds in the window of the jobs in scope. */
+    public List<BuildRecord> getAllBuilds(long fromTimestamp, long toTimestamp, JobScope scope) {
         List<BuildRecord> records = new ArrayList<>();
-        List<String> excluded = usableNames(excludedJobs);
         String sql = "SELECT * FROM builds WHERE timestamp BETWEEN ? AND ?"
-                + notIn("job_name", excluded) + " ORDER BY timestamp";
+                + scope.condition("job_name") + " ORDER BY timestamp";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, fromTimestamp);
             ps.setLong(2, toTimestamp);
-            bindExcluded(ps, 3, excluded);
+            scope.bind(ps, 3);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     records.add(BuildRecord.fromResultSet(rs));
@@ -626,15 +630,19 @@ public class MetricsStore {
      */
     public java.util.Map<String, Long> failureStreaksOpenAt(long beforeMs, Set<String> excludedJobs,
                                                              String branchPattern) {
+        return failureStreaksOpenAt(beforeMs, JobScope.excluding(excludedJobs), branchPattern);
+    }
+
+    /** As above, over the jobs in scope. */
+    public java.util.Map<String, Long> failureStreaksOpenAt(long beforeMs, JobScope scope, String branchPattern) {
         java.util.Map<String, Long> starts = new java.util.HashMap<>();
-        List<String> excluded = usableNames(excludedJobs);
         String sql = "SELECT f.job_name, MIN(f.timestamp) FROM builds f"
                 + " WHERE f.timestamp < ? AND f.result = 'FAILURE'"
                 + branchCondition("f.branch", branchPattern)
                 + " AND NOT EXISTS (SELECT 1 FROM builds s WHERE s.job_name = f.job_name"
                 + " AND s.result = 'SUCCESS' AND s.timestamp > f.timestamp AND s.timestamp < ?"
                 + branchCondition("s.branch", branchPattern) + ")"
-                + notIn("f.job_name", excluded)
+                + scope.condition("f.job_name")
                 + " GROUP BY f.job_name";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -647,7 +655,7 @@ public class MetricsStore {
             if (branchPattern != null) {
                 ps.setString(index++, branchPattern);
             }
-            bindExcluded(ps, index, excluded);
+            scope.bind(ps, index);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     starts.put(rs.getString(1), rs.getLong(2));
@@ -666,14 +674,14 @@ public class MetricsStore {
      */
     public List<BuildRecord> getBuildsFinishedBetween(long afterMs, long untilMs, Set<String> excludedJobs) {
         List<BuildRecord> records = new ArrayList<>();
-        List<String> excluded = usableNames(excludedJobs);
+        JobScope scope = JobScope.excluding(excludedJobs);
         String sql = "SELECT * FROM builds WHERE timestamp + duration_ms > ? AND timestamp + duration_ms <= ?"
-                + notIn("job_name", excluded) + " ORDER BY timestamp";
+                + scope.condition("job_name") + " ORDER BY timestamp";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, afterMs);
             ps.setLong(2, untilMs);
-            bindExcluded(ps, 3, excluded);
+            scope.bind(ps, 3);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     records.add(BuildRecord.fromResultSet(rs));
@@ -793,7 +801,12 @@ public class MetricsStore {
     /** As above, counting only builds on a branch matching {@code branchPattern}, or all when it is null. */
     public long countSuccessfulBuilds(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                       String branchPattern) {
-        return executeCount(fromMs, toMs, jobPattern, "AND +result = 'SUCCESS'", excludedJobs, branchPattern);
+        return countSuccessfulBuilds(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
+    }
+
+    /** As above, over the jobs in scope. */
+    public long countSuccessfulBuilds(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
+        return executeCount(fromMs, toMs, jobPattern, "AND +result = 'SUCCESS'", scope, branchPattern);
     }
 
     public long countTotalBuilds(long fromMs, long toMs, String jobPattern) {
@@ -807,7 +820,12 @@ public class MetricsStore {
     /** As above, counting only builds on a branch matching {@code branchPattern}, or all when it is null. */
     public long countTotalBuilds(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                  String branchPattern) {
-        return executeCount(fromMs, toMs, jobPattern, "", excludedJobs, branchPattern);
+        return countTotalBuilds(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
+    }
+
+    /** As above, over the jobs in scope. */
+    public long countTotalBuilds(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
+        return executeCount(fromMs, toMs, jobPattern, "", scope, branchPattern);
     }
 
     /**
@@ -816,7 +834,12 @@ public class MetricsStore {
      */
     public long countDeployments(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                  String branchPattern) {
-        return executeCount(fromMs, toMs, jobPattern, finished("result"), excludedJobs, branchPattern);
+        return countDeployments(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
+    }
+
+    /** As above, over the jobs in scope. */
+    public long countDeployments(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
+        return executeCount(fromMs, toMs, jobPattern, finished("result"), scope, branchPattern);
     }
 
     public long countFailedBuilds(long fromMs, long toMs, String jobPattern) {
@@ -830,7 +853,12 @@ public class MetricsStore {
     /** As above, counting only builds on a branch matching {@code branchPattern}, or all when it is null. */
     public long countFailedBuilds(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                   String branchPattern) {
-        return executeCount(fromMs, toMs, jobPattern, "AND +result = 'FAILURE'", excludedJobs, branchPattern);
+        return countFailedBuilds(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
+    }
+
+    /** As above, over the jobs in scope. */
+    public long countFailedBuilds(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
+        return executeCount(fromMs, toMs, jobPattern, "AND +result = 'FAILURE'", scope, branchPattern);
     }
 
     public double avgLeadTimeMs(long fromMs, long toMs, String jobPattern) {
@@ -851,7 +879,12 @@ public class MetricsStore {
      */
     public double avgLeadTimeMs(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                 String branchPattern) {
-        List<long[]> leadTimes = leadTimes(fromMs, toMs, jobPattern, excludedJobs, branchPattern);
+        return avgLeadTimeMs(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
+    }
+
+    /** As above, over the jobs in scope. */
+    public double avgLeadTimeMs(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
+        List<long[]> leadTimes = leadTimes(fromMs, toMs, jobPattern, scope, branchPattern);
         return leadTimes.stream().mapToLong(row -> row[1]).average().orElse(0);
     }
 
@@ -861,9 +894,13 @@ public class MetricsStore {
      */
     public List<long[]> leadTimes(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
                                   String branchPattern) {
+        return leadTimes(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
+    }
+
+    /** As above, over the jobs in scope. */
+    public List<long[]> leadTimes(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
         List<long[]> rows = new ArrayList<>();
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
-        List<String> excluded = usableNames(excludedJobs);
         String sql = "WITH ordered AS ("
                 + " SELECT id, job_name, timestamp, duration_ms, result,"
                 // how many successes this job had before this build: the same for a success and
@@ -880,7 +917,7 @@ public class MetricsStore {
                 + " INNER JOIN first_commits f ON f.job_name = d.job_name AND f.deployment = d.deployment"
                 + " WHERE d.result = 'SUCCESS' AND d.timestamp BETWEEN ? AND ?"
                 + (filtered ? " AND d.job_name REGEXP ?" : "")
-                + notIn("d.job_name", excluded);
+                + scope.condition("d.job_name");
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             int index = 1;
@@ -892,7 +929,7 @@ public class MetricsStore {
             if (filtered) {
                 ps.setString(index++, jobPattern);
             }
-            bindExcluded(ps, index, excluded);
+            scope.bind(ps, index);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     rows.add(new long[] {rs.getLong(1), rs.getLong(2)});
@@ -910,24 +947,28 @@ public class MetricsStore {
 
     /** Over the builds that finished with a result, as {@link #countDeployments} counts them. */
     public List<JobStats> getJobStats(long fromMs, long toMs, int limit, String orderBy, Set<String> excludedJobs) {
+        return getJobStats(fromMs, toMs, limit, orderBy, JobScope.excluding(excludedJobs));
+    }
+
+    /** As above, over the jobs in scope. */
+    public List<JobStats> getJobStats(long fromMs, long toMs, int limit, String orderBy, JobScope scope) {
         if (!ALLOWED_ORDER_BY.contains(orderBy)) {
             LOGGER.warning("Rejected invalid orderBy: " + orderBy);
             return Collections.emptyList();
         }
         List<JobStats> results = new ArrayList<>();
-        List<String> excluded = usableNames(excludedJobs);
         String sql = "SELECT job_name, COUNT(*) as total, "
                 + "AVG(duration_ms) as avg_dur, "
                 + "SUM(CASE WHEN result = 'FAILURE' THEN 1 ELSE 0 END) as failures, "
                 + "SUM(CASE WHEN result = 'FAILURE' THEN 1.0 ELSE 0 END) / COUNT(*) as failure_rate "
                 + "FROM builds WHERE timestamp BETWEEN ? AND ?" + finished("result")
-                + notIn("job_name", excluded)
+                + scope.condition("job_name")
                 + " GROUP BY job_name ORDER BY " + orderBy + " LIMIT ?";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, fromMs);
             ps.setLong(2, toMs);
-            ps.setInt(bindExcluded(ps, 3, excluded), limit);
+            ps.setInt(scope.bind(ps, 3), limit);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     results.add(new JobStats(
@@ -950,25 +991,29 @@ public class MetricsStore {
 
     /** Over the stages that finished with a result, of builds that finished with one. */
     public List<StageStats> getStageStats(long fromMs, long toMs, int limit, String orderBy, Set<String> excludedJobs) {
+        return getStageStats(fromMs, toMs, limit, orderBy, JobScope.excluding(excludedJobs));
+    }
+
+    /** As above, over the jobs in scope. */
+    public List<StageStats> getStageStats(long fromMs, long toMs, int limit, String orderBy, JobScope scope) {
         if (!ALLOWED_ORDER_BY.contains(orderBy)) {
             LOGGER.warning("Rejected invalid orderBy: " + orderBy);
             return Collections.emptyList();
         }
         List<StageStats> results = new ArrayList<>();
-        List<String> excluded = usableNames(excludedJobs);
         String sql = "SELECT s.stage_name, COUNT(*) as total, "
                 + "AVG(s.duration_ms) as avg_dur, "
                 + "SUM(CASE WHEN s.result = 'FAILURE' THEN 1 ELSE 0 END) as failures, "
                 + "SUM(CASE WHEN s.result = 'FAILURE' THEN 1.0 ELSE 0 END) / COUNT(*) as failure_rate "
                 + "FROM stages s INNER JOIN builds b ON s.build_id = b.id "
                 + "WHERE b.timestamp BETWEEN ? AND ?" + finished("b.result") + finished("s.result")
-                + notIn("b.job_name", excluded)
+                + scope.condition("b.job_name")
                 + " GROUP BY s.stage_name ORDER BY " + orderBy + " LIMIT ?";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, fromMs);
             ps.setLong(2, toMs);
-            ps.setInt(bindExcluded(ps, 3, excluded), limit);
+            ps.setInt(scope.bind(ps, 3), limit);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     results.add(new StageStats(
@@ -990,14 +1035,13 @@ public class MetricsStore {
      * SQLite reads the period through idx_builds_timestamp rather than every build with that result.
      */
     private long executeCount(long fromMs, long toMs, String jobPattern, String extraWhere,
-                              Set<String> excludedJobs, String branchPattern) {
+                              JobScope scope, String branchPattern) {
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
-        List<String> excluded = usableNames(excludedJobs);
         String sql = "SELECT COUNT(*) FROM builds WHERE timestamp BETWEEN ? AND ?"
                 + (filtered ? " AND job_name REGEXP ?" : "")
                 + branchCondition("branch", branchPattern)
                 + " " + extraWhere
-                + notIn("job_name", excluded);
+                + scope.condition("job_name");
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, fromMs);
@@ -1009,7 +1053,7 @@ public class MetricsStore {
             if (branchPattern != null) {
                 ps.setString(index++, branchPattern);
             }
-            bindExcluded(ps, index, excluded);
+            scope.bind(ps, index);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) return rs.getLong(1);
             }
@@ -1045,53 +1089,6 @@ public class MetricsStore {
     public static boolean isOnBranch(BuildRecord build, String branchPattern) {
         return branchPattern == null || build.branch == null || build.branch.isEmpty()
                 || build.branch.matches(branchPattern);
-    }
-
-    /**
-     * SQL fragment excluding the given job names from a query, with one bind
-     * variable per name so the names are never interpolated. Empty when there is
-     * nothing to exclude. The bundled SQLite accepts 250000 bind variables per
-     * statement, far more than any realistic number of disabled jobs.
-     */
-    private static String notIn(String column, List<String> excludedJobs) {
-        if (excludedJobs.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder(" AND ").append(column).append(" NOT IN (");
-        for (int i = 0; i < excludedJobs.size(); i++) {
-            if (i > 0) sb.append(',');
-            sb.append('?');
-        }
-        return sb.append(')').toString();
-    }
-
-    /** Binds the excluded job names starting at index and returns the next free index. */
-    private static int bindExcluded(PreparedStatement ps, int index, List<String> excludedJobs) throws SQLException {
-        for (String name : excludedJobs) {
-            ps.setString(index++, name);
-        }
-        return index;
-    }
-
-    /**
-     * The names from {@code excludedJobs} that can actually be matched against
-     * {@code job_name}, in a fixed order so the placeholders {@link #notIn} writes and the
-     * values {@link #bindExcluded} binds always line up.
-     *
-     * <p>A null entry is dropped rather than bound: {@code job_name NOT IN (NULL)} is NULL
-     * for every row in SQL, which would silently reduce every metric to zero instead of
-     * excluding one job. No recorded job name is null, but these overloads are public API
-     * and a caller-supplied set can be.
-     */
-    private static List<String> usableNames(Set<String> excludedJobs) {
-        if (excludedJobs == null || excludedJobs.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<String> usable = new ArrayList<>(excludedJobs.size());
-        for (String name : excludedJobs) {
-            if (name != null && !name.isEmpty()) {
-                usable.add(name);
-            }
-        }
-        return usable;
     }
 
     /**

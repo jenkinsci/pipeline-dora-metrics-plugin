@@ -6,7 +6,6 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
-import java.util.Set;
 
 /** Stores on a database file of their own, for tests outside this package. */
 public final class TestStores {
@@ -31,17 +30,17 @@ public final class TestStores {
     public static MetricsStore withFailingRankings(Path dir) {
         return new MetricsStore(url(dir)) {
             @Override
-            public List<JobStats> getJobStats(long fromMs, long toMs, int limit, String orderBy, Set<String> excludedJobs) {
+            public List<JobStats> getJobStats(long fromMs, long toMs, int limit, String orderBy, JobScope scope) {
                 throw new IllegalStateException("job stats failing for a test");
             }
 
             @Override
-            public List<StageStats> getStageStats(long fromMs, long toMs, int limit, String orderBy, Set<String> excludedJobs) {
+            public List<StageStats> getStageStats(long fromMs, long toMs, int limit, String orderBy, JobScope scope) {
                 throw new IllegalStateException("stage stats failing for a test");
             }
 
             @Override
-            public List<BuildRecord> getAllBuilds(long fromTimestamp, long toTimestamp, Set<String> excludedJobs) {
+            public List<BuildRecord> getAllBuilds(long fromTimestamp, long toTimestamp, JobScope scope) {
                 throw new IllegalStateException("builds failing for a test");
             }
         };
