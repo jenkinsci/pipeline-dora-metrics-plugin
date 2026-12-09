@@ -71,6 +71,15 @@ final class BuildRecorder {
      * write raises no exception: the store logs it and returns a negative id.
      */
     static Outcome record(Run<?, ?> run) {
+        return record(run, true);
+    }
+
+    /**
+     * As {@link #record(Run)}. {@code countIfLost} is false for a build read back from Jenkins'
+     * history: it was missing from the store already, so one that cannot be written is not counted
+     * again among the builds not recorded.
+     */
+    static Outcome record(Run<?, ?> run, boolean countIfLost) {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         String jobName = run.getParent().getFullName();
 
@@ -101,7 +110,7 @@ final class BuildRecorder {
             return Outcome.FILTERED;
         }
         long buildId = store.recordBuild(jobName, buildNumber, timestamp, durationMs,
-                result, triggerType, branch, stages, commits);
+                result, triggerType, branch, stages, commits, countIfLost);
         if (buildId < 0) {
             return Outcome.FAILED;
         }
