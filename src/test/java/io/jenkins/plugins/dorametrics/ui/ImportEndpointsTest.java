@@ -124,11 +124,13 @@ class ImportEndpointsTest {
 
         Set<String> allowed = new HashSet<>(Arrays.asList(
                 "running", "jobs", "recorded", "skipped", "failed", "durationMs",
-                "completed", "error", "message"));
+                "completed", "error", "message", "database"));
         JSONObject json = JSONObject.fromObject(body);
         for (Object key : json.keySet()) {
             assertTrue(allowed.contains(key.toString()), "unexpected key in the status body: " + key);
         }
+        Set<String> database = new HashSet<>(Arrays.asList("readable", "writable", "builds_not_recorded"));
+        assertEquals(database, json.getJSONObject("database").keySet(), "the database state is flags and a count");
     }
 
     @Test

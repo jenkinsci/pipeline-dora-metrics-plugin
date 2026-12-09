@@ -82,7 +82,7 @@ GET /dora-api/stages?days=30&limit=10          Stage rankings
 GET /dora-api/trends?days=90&job=my-pipeline   Every day of the period, with builds, average duration and the 4 DORA metrics
 GET /dora-api/export?days=90&format=csv        CSV/JSON bulk export
 POST /dora-api/importHistory                   Start a build history import (Administer)
-GET /dora-api/importStatus                     Counters for the running or last import (Administer)
+GET /dora-api/importStatus                     Counters for the running or last import, and whether the database works (Administer)
 ```
 
 Instead of `days`, the endpoints that take it also take `from=YYYY-MM-DD&to=YYYY-MM-DD` for a range of
@@ -167,6 +167,8 @@ Author names an older release stored are cleared the first time the plugin opens
 Back up or replace `metrics.db` only while Jenkins is stopped. While it runs, recent writes can still be in `metrics.db-wal` next to it.
 
 **A build never waits long for it.** Each finished build is written on a background thread. A build waits up to 5 seconds for its own write, so on healthy storage the data is there when it finishes. Past that it finishes anyway and the write carries on behind it, and for the next minute builds do not wait for their writes at all, so slow storage costs one build the wait, not every build. The log says so at most once a minute. When 1000 builds are already waiting to be written, the next ones are skipped, the log says how many once the writer has caught up, and Import history adds them later. Both numbers are system properties, `io.jenkins.plugins.dorametrics.collectors.RecordingQueue.waitSeconds` and `io.jenkins.plugins.dorametrics.collectors.RecordingQueue.capacity`.
+
+**When the database fails.** If the database cannot be written, because the disk is full, the file or its folder is not writable, another program holds it locked or the file is damaged, builds still finish but are not recorded. Manage Jenkins then shows administrators a red alert with the path, the error, how many builds were not recorded and what to do, and the log has one warning with the details for the whole outage rather than one per build. The alert cannot be dismissed while the database fails. A database that could not be opened when Jenkins started is set up by the first write that works, without a restart. If `metrics.db` is moved, deleted or replaced while Jenkins runs, writes fail and the alert shows, rather than a new empty database taking its place, and a file moved back is used again with nothing lost. Once writes work again the alert turns yellow and keeps the count until Import history has run, which adds the builds Jenkins still keeps within the import window, or an administrator clears it. While the database fails, the automatic first import waits and Import history stops at the first build it cannot write. `/dora-api/importStatus` gives the state as `database`, with `readable`, `writable` and `builds_not_recorded`.
 
 ### Build history import
 
@@ -274,6 +276,8 @@ io.jenkins.plugins.dorametrics/
 │   ├── MetricsStore            # SQLite database, one shared connection for writes
 │   ├── JobScope                # The jobs a read covers, by name
 │   ├── NetworkStorageMonitor   # Manage Jenkins warning when the database is on network storage
+│   ├── StoreHealth             # Whether reads and writes work, and the builds not recorded, in memory
+│   ├── DatabaseHealthMonitor   # Manage Jenkins alert while the database fails and until missed builds are imported
 │   ├── MetricsExporter         # Builds snapshots, delegates upload to config
 │   ├── MetricsExportTask       # Scheduled export
 │   └── MetricsMaintenanceTask  # Hourly retention cleanup
@@ -297,7 +301,8 @@ io.jenkins.plugins.dorametrics/
 - Read-only API endpoints require Jenkins READ permission
 - The MCP tools run as the signed-in MCP user, with the same checks as the read-only API endpoints
 - The build history import endpoints require Jenkins ADMINISTER, and starting an import is POST only
-- The import status returns counters only, never job names
+- The import status returns counters and the database state only, never job names
+- The database alert, with the database path and the SQLite error, is shown to administrators only, and clearing it is POST only and needs ADMINISTER
 - Every figure, ranking and export covers only the jobs the user may read, from Jenkins' own job list, worked out on each request
 - Export credentials come from the Jenkins credentials store, encrypted at rest
 - SQL queries use parameterized statements (no SQL injection)

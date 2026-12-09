@@ -7,6 +7,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -57,16 +58,29 @@ public class MetricsStore {
     // lock, and the -wal and -shm files are not created and removed again for every write.
     private final ReentrantLock writeLock = new ReentrantLock();
     private Connection writeConnection;
+    /** Which file the shared write connection has open, so a file swapped or deleted under it is noticed. */
+    private Object writeFileKey;
     /** How long a write waits for another write in this process, as busy_timeout does for other processes. */
     long writeLockTimeoutMs = 5000;
     /** How many builds each read of a streamed read takes, which bounds its memory and how long one read lasts. */
     int streamPageSize = 1000;
 
+    private final StoreHealth health = new StoreHealth();
+    /**
+     * Whether the schema has been created. Until it has, every write creates it first, so a store
+     * that could not open at startup works once the cause is fixed. Never once it has: a table
+     * missing after that means the file was swapped or deleted, which must show as a failure,
+     * not be covered by an empty new database.
+     */
+    private volatile boolean schemaReady;
+
     private MetricsStore() {
         File dbDir = databaseDirectory();
         if (!dbDir.isDirectory() && !dbDir.mkdirs()) {
-            LOGGER.severe("Pipeline DORA Metrics: cannot create " + dbDir
-                    + ", so builds are not recorded until it exists and Jenkins can write to it");
+            // the schema write below fails on it too and logs the outage's one warning
+            logFailedWrite("Pipeline DORA Metrics: cannot create " + dbDir
+                    + ", so builds are not recorded until it exists and Jenkins can write to it",
+                    new org.sqlite.SQLiteException("cannot create " + dbDir, org.sqlite.SQLiteErrorCode.SQLITE_CANTOPEN));
         }
         this.dbFile = new File(dbDir, "metrics.db");
         this.dbUrl = "jdbc:sqlite:" + dbFile.getAbsolutePath();
@@ -141,6 +155,11 @@ public class MetricsStore {
     /** The database file, or null for a store opened by URL in tests. */
     public File getDatabaseFile() {
         return dbFile;
+    }
+
+    /** Whether reads and writes work, from memory, without touching the database. */
+    public StoreHealth health() {
+        return health;
     }
 
     /** The store if one is open, without opening one: for callers that must never wait on the database. */
@@ -233,12 +252,75 @@ public class MetricsStore {
         T run(Connection conn) throws SQLException;
     }
 
+    private <T> T write(Write<T> write) throws SQLException {
+        return write(write, false);
+    }
+
+    /**
+     * Runs {@code write}, after the schema if it is not there yet, and records the outcome in
+     * {@link #health()}: a connection that cannot open and a lock still held after the wait
+     * count as failures too, since that write is lost. A lock the caller will try again is not.
+     */
+    private <T> T write(Write<T> write, boolean busyRetried) throws SQLException {
+        createSchemaIfMissing();
+        T result;
+        try {
+            result = writeOnce(write);
+        } catch (SQLException e) {
+            if (!busyRetried || !isBusy(e)) {
+                writeFailed(e);
+            }
+            throw e;
+        }
+        writeSucceeded();
+        return result;
+    }
+
+    private void writeFailed(SQLException e) {
+        if (health.failed(StoreHealth.Side.WRITE, e)) {
+            LOGGER.log(Level.WARNING, "Pipeline DORA Metrics: cannot write to the database at " + location()
+                    + ", so builds are not recorded until it works again. Manage Jenkins shows why", e);
+        }
+    }
+
+    private void writeSucceeded() {
+        StoreHealth.Outage ended = health.succeeded(StoreHealth.Side.WRITE);
+        if (ended != null) {
+            int missed = health.buildsNotRecorded();
+            LOGGER.info("Pipeline DORA Metrics: the database can be written to again, after " + ended.failures
+                    + (ended.failures == 1 ? " failed write" : " failed writes")
+                    + (missed > 0 ? "; " + missed + (missed == 1 ? " build was" : " builds were") + " not recorded, "
+                    + "Import history on the dashboard adds the ones Jenkins still keeps" : ""));
+        }
+    }
+
+    /** A failed write is logged with its trace when it is about one row; the first of an outage already was. */
+    private static void logFailedWrite(String what, SQLException e) {
+        LOGGER.log(StoreHealth.isOutage(e) ? Level.FINE : Level.WARNING, what, e);
+    }
+
+    private String location() {
+        return dbFile != null ? dbFile.getPath() : dbUrl;
+    }
+
+    /** Which file is at the database's path now, or null when there is none or nothing to compare. */
+    private Object fileKey() {
+        if (dbFile == null) {
+            return null;
+        }
+        try {
+            return Files.readAttributes(dbFile.toPath(), BasicFileAttributes.class).fileKey();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     /**
      * Runs {@code write} on the shared write connection, one write at a time. A transaction the
      * write left open is rolled back, and a connection that failed for any reason other than
      * another process holding the lock is closed, so the next write starts on a fresh one.
      */
-    private <T> T write(Write<T> write) throws SQLException {
+    private <T> T writeOnce(Write<T> write) throws SQLException {
         try {
             if (!writeLock.tryLock(writeLockTimeoutMs, TimeUnit.MILLISECONDS)) {
                 throw new org.sqlite.SQLiteException("Another write in Jenkins kept the database busy for longer than "
@@ -249,8 +331,20 @@ public class MetricsStore {
             throw new SQLException("Interrupted while waiting to write", e);
         }
         try {
+            if (writeFileKey != null && !writeFileKey.equals(fileKey())) {
+                // the file was deleted or replaced: writing on would go to a file nobody reads
+                closeQuietly(writeConnection);
+                writeConnection = null;
+                if (new File(dbFile.getPath() + "-wal").length() > 0) {
+                    // and SQLite would read the old file's pages from its log over whatever is there now
+                    throw new org.sqlite.SQLiteException("metrics.db was deleted or replaced while Jenkins was "
+                            + "running, and the write-ahead log of the old file is still next to it",
+                            org.sqlite.SQLiteErrorCode.SQLITE_READONLY_DBMOVED);
+                }
+            }
             if (writeConnection == null || writeConnection.isClosed()) {
                 writeConnection = getConnection();
+                writeFileKey = fileKey();
             }
             Connection conn = writeConnection;
             try {
@@ -285,9 +379,15 @@ public class MetricsStore {
     }
 
     private Connection getConnection() throws SQLException {
+        if (schemaReady && dbFile != null && !dbFile.exists()) {
+            // SQLite would start an empty file here and delete the log the missing one left behind
+            throw new org.sqlite.SQLiteException("metrics.db is missing", org.sqlite.SQLiteErrorCode.SQLITE_CANTOPEN);
+        }
         Connection conn = DriverManager.getConnection(dbUrl);
         try {
             try (Statement stmt = conn.createStatement()) {
+                // a trigger or view in the file cannot call REGEXP or any other function of ours
+                stmt.execute("PRAGMA trusted_schema=OFF");
                 stmt.execute("PRAGMA busy_timeout=5000");
                 stmt.execute("PRAGMA journal_mode=WAL");
                 // the write connection stays open, so cap the WAL file once it has been checkpointed
@@ -330,16 +430,38 @@ public class MetricsStore {
 
     private void initializeSchema() {
         try {
-            write(conn -> {
-                createSchema(conn);
-                return null;
-            });
-            LOGGER.info("Pipeline DORA Metrics: database initialized");
+            createSchemaIfMissing();
         } catch (SQLException e) {
-            LOGGER.log(Level.SEVERE, "Failed to initialize metrics database", e);
+            logFailedWrite("Failed to initialize metrics database, trying again on the next write", e);
+        }
+    }
+
+    /** Creates the schema and clears stored author names, unless the schema is already there. */
+    private void createSchemaIfMissing() throws SQLException {
+        if (schemaReady) {
             return;
         }
+        boolean created;
+        try {
+            created = writeOnce(conn -> {
+                boolean existed = hasBuildsTable(conn);
+                createSchema(conn);
+                return !existed;
+            });
+        } catch (SQLException e) {
+            writeFailed(e);
+            throw e;
+        }
+        schemaReady = true;
+        LOGGER.log(created ? Level.INFO : Level.FINE, "Pipeline DORA Metrics: database initialized");
         clearCommitAuthors();
+    }
+
+    private static boolean hasBuildsTable(Connection conn) throws SQLException {
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'builds'")) {
+            return rs.next();
+        }
     }
 
     /**
@@ -357,7 +479,7 @@ public class MetricsStore {
                 LOGGER.info("Pipeline DORA Metrics: cleared the author names of " + cleared + " stored commits");
             }
         } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Could not clear stored commit author names", e);
+            logFailedWrite("Could not clear stored commit author names", e);
         }
     }
 
@@ -456,6 +578,18 @@ public class MetricsStore {
     public long recordBuild(String jobName, int buildNumber, long timestamp,
                             long durationMs, String result, String triggerType, String branch,
                             List<StageRow> stages, List<CommitRow> commits) {
+        return recordBuild(jobName, buildNumber, timestamp, durationMs, result, triggerType, branch, stages, commits,
+                true);
+    }
+
+    /**
+     * As above. With {@code countIfLost} false a build that cannot be written is not counted among the
+     * builds not recorded. That is for a build read back from Jenkins' history, which was missing from
+     * the store already, so an import tried during an outage does not count it again.
+     */
+    public long recordBuild(String jobName, int buildNumber, long timestamp,
+                            long durationMs, String result, String triggerType, String branch,
+                            List<StageRow> stages, List<CommitRow> commits, boolean countIfLost) {
         String upsert = "INSERT INTO builds "
                 + "(job_name, build_number, timestamp, duration_ms, result, trigger_type, branch) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -528,7 +662,10 @@ public class MetricsStore {
                 return buildId;
             });
         } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to record build: " + jobName + "#" + buildNumber, e);
+            if (countIfLost && StoreHealth.isOutage(e)) {
+                health.buildNotRecorded();
+            }
+            logFailedWrite("Failed to record build: " + jobName + "#" + buildNumber, e);
             return -1;
         }
     }
@@ -585,7 +722,7 @@ public class MetricsStore {
                 }
             });
         } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to insert stage: " + stageName, e);
+            logFailedWrite("Failed to insert stage: " + stageName, e);
         }
     }
 
@@ -601,7 +738,7 @@ public class MetricsStore {
                 }
             });
         } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to insert commit: " + sha, e);
+            logFailedWrite("Failed to insert commit: " + sha, e);
         }
     }
 
@@ -1396,7 +1533,7 @@ public class MetricsStore {
             LOGGER.fine("Renamed " + moved + " build records from " + oldName + " to " + newName);
             return true;
         } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to rename job: " + oldName + " -> " + newName, e);
+            logFailedWrite("Failed to rename job: " + oldName + " -> " + newName, e);
             return false;
         }
     }
@@ -1430,7 +1567,7 @@ public class MetricsStore {
             });
             LOGGER.fine("Detached " + updated + " build records of deleted job " + fullName);
         } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to detach records of deleted job: " + fullName, e);
+            logFailedWrite("Failed to detach records of deleted job: " + fullName, e);
         }
     }
 
@@ -1444,7 +1581,7 @@ public class MetricsStore {
     private int writeRetryingWhenBusy(Write<Integer> write) throws SQLException {
         for (int attempt = 1; ; attempt++) {
             try {
-                return write(write);
+                return write(write, attempt < BUSY_ATTEMPTS);
             } catch (SQLException e) {
                 if (attempt >= BUSY_ATTEMPTS || !isBusy(e)) {
                     throw e;
@@ -1476,7 +1613,7 @@ public class MetricsStore {
             });
             LOGGER.info("Pipeline DORA Metrics: old data cleaned up");
         } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to cleanup old metrics", e);
+            logFailedWrite("Failed to cleanup old metrics", e);
         }
     }
 

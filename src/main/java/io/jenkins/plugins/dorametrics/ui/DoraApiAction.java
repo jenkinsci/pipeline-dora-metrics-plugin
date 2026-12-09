@@ -12,6 +12,7 @@ import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.store.JobScope;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
+import io.jenkins.plugins.dorametrics.store.StoreHealth;
 import io.jenkins.plugins.dorametrics.util.BadParameterException;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 import jenkins.model.Jenkins;
@@ -112,6 +113,13 @@ public class DoraApiAction implements RootAction {
         if (message != null) {
             json.put("message", message);
         }
+        // whether the import can work at all, and how many builds it has to bring back
+        StoreHealth health = MetricsStore.getInstance().health();
+        JSONObject database = new JSONObject();
+        database.put("readable", health.readOutage() == null);
+        database.put("writable", health.writeOutage() == null);
+        database.put("builds_not_recorded", health.buildsNotRecorded());
+        json.put("database", database);
         return json;
     }
 

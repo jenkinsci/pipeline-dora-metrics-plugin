@@ -1,0 +1,44 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+    <j:choose>
+        <j:when test="${it.failing}">
+            <div class="jenkins-alert jenkins-alert-danger">
+                <p>
+                    Pipeline DORA Metrics cannot ${it.failure} its database at <code>${it.databasePath}</code>, and has
+                    not been able to for ${it.failingFor}.
+                    The last error: <code>${it.error}</code>.
+                    <j:if test="${it.buildsNotRecorded > 0}"> ${it.buildsNotRecordedText} not recorded.</j:if>
+                </p>
+                <p>The usual causes, and what to do:</p>
+                <ul>
+                    <li>A full disk: free space on the disk that holds the database.</li>
+                    <li>Permissions, often after a restore or a move to new storage: the user Jenkins runs as must be
+                        able to write the folder, <code>metrics.db</code> and the <code>metrics.db-wal</code> and
+                        <code>metrics.db-shm</code> files next to it.</li>
+                    <li>Another program holding the database, such as a backup tool or a <code>sqlite3</code> shell:
+                        close it.</li>
+                    <li>A moved file: move <code>metrics.db</code> back where it was.
+                        It is picked up again without a restart.</li>
+                    <li>A deleted, replaced or damaged file: stop Jenkins first. Put <code>metrics.db</code> back from
+                        a backup, remove any <code>metrics.db-wal</code> and <code>metrics.db-shm</code> left next to
+                        it, and start Jenkins again.</li>
+                </ul>
+                <p>
+                    When it works again, Import history on the <a href="${rootURL}/dora-metrics/">dashboard</a> adds
+                    the builds Jenkins still keeps from the last ${it.importDays} days.
+                </p>
+            </div>
+        </j:when>
+        <j:otherwise>
+            <div class="jenkins-alert jenkins-alert-warning">
+                <form method="post" action="${rootURL}/${it.url}/clear" name="${it.id}">
+                    <f:submit name="clear" value="Clear"/>
+                </form>
+                Pipeline DORA Metrics can use its database again, but ${it.buildsNotRecordedText} not recorded while it
+                was failing, the first ${it.notRecordedFor} ago. Import history on the
+                <a href="${rootURL}/dora-metrics/">dashboard</a> adds the ones Jenkins still keeps from the last
+                ${it.importDays} days. Clear this once that is done or the builds are not needed.
+            </div>
+        </j:otherwise>
+    </j:choose>
+</j:jelly>

@@ -6,6 +6,8 @@ import hudson.security.ACL;
 import hudson.security.ACLContext;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.StoreHealth;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import jenkins.model.Jenkins;
 
 import java.util.HashSet;
@@ -19,8 +21,8 @@ import java.util.logging.Logger;
  * Imports builds that are already on disk, for instances where the plugin was installed
  * after the builds ran, or where a job did not match the filters at the time.
  *
- * <p>Each build is handed to {@link BuildRecorder#record(Run)}, the same entry point the
- * listener uses, so imported builds get the same filter, commit and stage handling as
+ * <p>Each build is handed to {@link BuildRecorder#record(Run, boolean)}, which the listener's
+ * builds go through too, so imported builds get the same filter, commit and stage handling as
  * builds recorded as they complete.
  *
  * <p>Only one import runs at a time. A second caller is told the import is already
@@ -30,6 +32,10 @@ public final class BuildHistoryImporter {
 
     private static final Logger LOGGER = Logger.getLogger(BuildHistoryImporter.class.getName());
     private static final long DAY_MS = 86_400_000L;
+
+    /** Why a run stopped when the database could not be written, as the dashboard shows it to administrators. */
+    static final String CANNOT_WRITE = "The DORA metrics database cannot be written to right now, so the import "
+            + "stopped. An administrator can see why under Manage Jenkins.";
 
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
 
@@ -187,7 +193,10 @@ public final class BuildHistoryImporter {
 
         long cutoff = begun - (Math.max(1, (long) days) * DAY_MS);
         MetricsStore store = MetricsStore.getInstance();
+        StoreHealth.NotRecorded missedBefore = store.health().notRecorded();
         boolean completed = true;
+        // set when the database fails: every build after that would fail the same way
+        String stoppedBy = null;
 
         try {
             DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
@@ -228,19 +237,35 @@ public final class BuildHistoryImporter {
                             continue;
                         }
                         try {
-                            switch (BuildRecorder.record(r)) {
+                            switch (BuildRecorder.record(r, false)) {
                                 case RECORDED -> P_RECORDED.incrementAndGet();
                                 case FILTERED -> P_SKIPPED.incrementAndGet();
-                                case FAILED -> P_FAILED.incrementAndGet();
+                                case FAILED -> {
+                                    P_FAILED.incrementAndGet();
+                                    if (store.health().writeOutage() != null) {
+                                        stoppedBy = CANNOT_WRITE;
+                                    }
+                                }
                             }
+                        } catch (StoreUnavailableException e) {
+                            throw e;
                         } catch (Exception e) {
                             P_FAILED.incrementAndGet();
                             LOGGER.log(Level.WARNING, "Could not import " + r.getFullDisplayName(), e);
                         }
+                        if (stoppedBy != null) {
+                            break;
+                        }
                     }
+                } catch (StoreUnavailableException e) {
+                    stoppedBy = e.getMessage();
                 } catch (Exception e) {
                     P_FAILED.incrementAndGet();
                     LOGGER.log(Level.WARNING, "Could not import job " + jobName, e);
+                }
+                if (stoppedBy != null) {
+                    completed = false;
+                    break;
                 }
             }
         } catch (RuntimeException e) {
@@ -252,11 +277,15 @@ public final class BuildHistoryImporter {
             throw e;
         }
 
+        lastError = stoppedBy;
         lastCompleted = completed;
         finishedAt = System.currentTimeMillis();
 
         Result result = new Result(P_JOBS.get(), P_RECORDED.get(), P_SKIPPED.get(), P_FAILED.get(),
-                finishedAt - begun, completed, null);
+                finishedAt - begun, completed, stoppedBy);
+        if (completed) {
+            store.health().importCompleted(missedBefore, begun);
+        }
         LOGGER.info("Build history import finished: " + result);
         return result;
     }

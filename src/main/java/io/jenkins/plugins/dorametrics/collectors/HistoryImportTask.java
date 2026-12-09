@@ -4,6 +4,7 @@ import hudson.Extension;
 import hudson.model.AsyncPeriodicWork;
 import hudson.model.TaskListener;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
+import io.jenkins.plugins.dorametrics.store.MetricsStore;
 
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -59,6 +60,11 @@ public class HistoryImportTask extends AsyncPeriodicWork {
         try {
             DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
             if (config == null || config.isHistoryImportDone()) {
+                return;
+            }
+            if (MetricsStore.getInstance().health().isFailing()) {
+                // every build would fail to write; the next hour tries again
+                LOGGER.fine("Build history import waits, the metrics database is failing");
                 return;
             }
 
