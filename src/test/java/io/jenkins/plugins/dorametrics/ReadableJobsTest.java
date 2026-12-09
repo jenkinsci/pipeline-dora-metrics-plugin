@@ -11,12 +11,14 @@ import hudson.security.Permission;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker;
 import io.jenkins.plugins.dorametrics.store.FlakyNamesStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import io.jenkins.plugins.dorametrics.ui.DoraMcpTools;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
 import org.htmlunit.Page;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
@@ -145,7 +147,10 @@ class ReadableJobsTest {
         return total;
     }
 
-    /** What alice was shown on every surface that she should not have been, one line per surface. */
+    /**
+     * What alice was shown on every surface that she should not have been, one line per surface.
+     * When job names cannot be read, the API answers 503 and the dashboard says so, with no figures.
+     */
     private List<String> whatAliceSees(boolean namesFail) throws Exception {
         List<String> shown = new ArrayList<>();
         JenkinsRule.WebClient wc = as("alice");
@@ -158,13 +163,21 @@ class ReadableJobsTest {
             } finally {
                 store.failNameReads(false);
             }
+            String body = page.getWebResponse().getContentAsString();
             if (namesFail) {
                 assertTrue(store.failedNameReads() > failedBefore, path + " read no job names");
+                if (path.startsWith("dora-api/")) {
+                    assertEquals(503, page.getWebResponse().getStatusCode(), path);
+                    assertEquals(new JSONObject().element("error", StoreUnavailableException.MESSAGE).toString(), body, path);
+                } else {
+                    assertEquals(200, page.getWebResponse().getStatusCode(), path);
+                    assertTrue(body.contains(StoreUnavailableException.MESSAGE), path);
+                }
+            } else {
+                assertEquals(200, page.getWebResponse().getStatusCode(), path);
             }
-            assertEquals(200, page.getWebResponse().getStatusCode(), path);
-            String body = page.getWebResponse().getContentAsString();
             List<String> extra = new ArrayList<>(notForAlice(body));
-            if (path.equals("dora-api/trends") && totalBuilds(body) != 3) {
+            if (path.equals("dora-api/trends") && !namesFail && totalBuilds(body) != 3) {
                 extra.add(totalBuilds(body) + " builds instead of her 3");
             }
             if (!extra.isEmpty()) {
@@ -185,27 +198,35 @@ class ReadableJobsTest {
     }
 
     @Test
-    void theMcpToolsShowOnlyTheJobsTheUserMayReadWhenJobNamesCannotBeRead() {
+    void theMcpToolsFailRatherThanShowOtherJobsWhenJobNamesCannotBeRead() {
         List<String> shown = new ArrayList<>();
         try (ACLContext ignored = ACL.as2(User.getById("alice", true).impersonate2())) {
             DoraMcpTools tools = new DoraMcpTools();
             store.failNameReads(true);
             try {
-                Map<String, Map<String, Object>> answers = new LinkedHashMap<>();
-                answers.put("getDoraOverview", tools.getDoraOverview(30, null, null, null));
-                answers.put("getDoraPipelineRankings", tools.getDoraPipelineRankings(30, null, null, null, null));
-                answers.put("getDoraStageRankings", tools.getDoraStageRankings(30, null, null, null, null));
-                answers.put("getDoraTrends", tools.getDoraTrends(null, 30, null, null, null));
-                answers.forEach((tool, answer) -> {
-                    String json = JSONObject.fromObject(answer).toString();
-                    List<String> extra = new ArrayList<>(notForAlice(json));
-                    if (tool.equals("getDoraTrends") && totalBuilds(json) != 3) {
-                        extra.add(totalBuilds(json) + " builds instead of her 3");
-                    }
+                Map<String, Executable> calls = new LinkedHashMap<>();
+                calls.put("getDoraOverview", () -> tools.getDoraOverview(30, null, null, null));
+                calls.put("getDoraPipelineRankings", () -> tools.getDoraPipelineRankings(30, null, null, null, null));
+                calls.put("getDoraStageRankings", () -> tools.getDoraStageRankings(30, null, null, null, null));
+                calls.put("getDoraTrends", () -> tools.getDoraTrends(null, 30, null, null, null));
+                calls.forEach((tool, call) -> {
+                    StoreUnavailableException e = assertThrows(StoreUnavailableException.class, call, tool);
+                    // the MCP Server plugin sends the innermost cause's message, so there must be none
+                    assertNull(e.getCause(), tool);
+                    List<String> extra = new ArrayList<>(notForAlice(e.getMessage()));
                     if (!extra.isEmpty()) {
                         shown.add(tool + " " + extra);
                     }
                 });
+                // one job of her own needs no job names, so it is answered, with her builds only
+                String json = JSONObject.fromObject(tools.getDoraTrends("visible", 30, null, null, null)).toString();
+                List<String> extra = new ArrayList<>(notForAlice(json));
+                if (totalBuilds(json) != 3) {
+                    extra.add(totalBuilds(json) + " builds instead of her 3");
+                }
+                if (!extra.isEmpty()) {
+                    shown.add("getDoraTrends for her job " + extra);
+                }
             } finally {
                 store.failNameReads(false);
             }

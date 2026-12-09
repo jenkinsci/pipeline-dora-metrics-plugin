@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.LogRecorder;
 import org.jvnet.hudson.test.TestExtension;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
@@ -26,9 +27,12 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
 
 import static io.jenkins.plugins.dorametrics.util.JsonValues.orNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -199,7 +203,15 @@ class SnapshotStreamsTest {
         MetricsStore.setInstance(TestStores.readingTextUpTo(dir, 1000));
         Set<String> temporary = exportFiles(new File(System.getProperty("java.io.tmpdir")));
 
+        LogRecorder logs = new LogRecorder().record(MetricsExportTask.class, Level.WARNING).capture(10);
         runTask();
+        // the store logs the cause once for the outage, so the export says what it skipped in one line
+        List<LogRecord> records = logs.getRecords();
+        assertEquals(1, records.size(), records.toString());
+        assertEquals("DORA metrics export could not read the database, it will be tried again within the hour",
+                records.get(0).getMessage());
+        assertNull(records.get(0).getThrown());
+        logs.close();
         assertEquals(List.of(), storage.bodies, "nothing is sent");
         assertEquals(0, MetricsExportTask.lastSuccess(), "the window is not taken for sent");
         assertEquals(temporary, exportFiles(new File(System.getProperty("java.io.tmpdir"))), "nothing left behind");

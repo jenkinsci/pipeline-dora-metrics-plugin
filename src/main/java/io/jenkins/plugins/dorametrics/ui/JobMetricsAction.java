@@ -9,6 +9,7 @@ import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraMetric;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedStage;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 import jenkins.model.TransientActionFactory;
 
@@ -18,6 +19,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Adds a "DORA Metrics" tab to each job page.
@@ -27,6 +29,8 @@ public class JobMetricsAction implements Action {
 
     private final Job<?, ?> job;
     private transient List<BuildRecord> cachedBuilds;
+    /** Set once a read for this page has failed, so every figure after it is N/A without reading again. */
+    private transient boolean storeFailed;
 
     public JobMetricsAction(Job<?, ?> job) {
         this.job = job;
@@ -65,33 +69,65 @@ public class JobMetricsAction implements Action {
 
     private List<BuildRecord> getBuilds() {
         if (cachedBuilds == null) {
-            cachedBuilds = MetricsStore.getInstance()
-                    .getBuilds(job.getFullName(), thirtyDaysAgo(), now());
+            cachedBuilds = read(() -> MetricsStore.getInstance()
+                    .getBuilds(job.getFullName(), thirtyDaysAgo(), now()), Collections.emptyList());
         }
         return cachedBuilds;
     }
 
+    /** What {@code read} gives, or {@code otherwise} once the database could not be read for this page. */
+    private <T> T read(Supplier<T> read, T otherwise) {
+        if (storeFailed) {
+            return otherwise;
+        }
+        try {
+            return read.get();
+        } catch (StoreUnavailableException e) {
+            // the store has logged why, and index.jelly shows getStoreProblem in place of the figures
+            storeFailed = true;
+            return otherwise;
+        }
+    }
+
+    /**
+     * What the tab says in place of its figures when the database could not be read for it, or
+     * null. The same for every user: it names no file and no SQLite error. index.jelly works out
+     * every figure before it asks.
+     */
+    public String getStoreProblem() {
+        return storeFailed ? StoreUnavailableException.MESSAGE : null;
+    }
+
+    private static DoraMetric notAvailable(String name) {
+        return new DoraMetric(name, "N/A", DoraCalculator.DoraBand.NONE, 0);
+    }
+
     public DoraMetric getDeploymentFrequency() {
-        return perJobCalculator().deploymentFrequency(thirtyDaysAgo(), now(), jobPattern());
+        return read(() -> perJobCalculator().deploymentFrequency(thirtyDaysAgo(), now(), jobPattern()),
+                notAvailable("Deployment Frequency"));
     }
 
     public DoraMetric getLeadTime() {
-        return perJobCalculator().leadTimeForChanges(thirtyDaysAgo(), now(), jobPattern());
+        return read(() -> perJobCalculator().leadTimeForChanges(thirtyDaysAgo(), now(), jobPattern()),
+                notAvailable("Lead Time for Changes"));
     }
 
     public DoraMetric getMttr() {
-        return perJobCalculator().meanTimeToRestore(thirtyDaysAgo(), now(), jobPattern());
+        return read(() -> perJobCalculator().meanTimeToRestore(thirtyDaysAgo(), now(), jobPattern()),
+                notAvailable("Mean Time to Restore"));
     }
 
     public DoraMetric getChangeFailureRate() {
-        return perJobCalculator().changeFailureRate(thirtyDaysAgo(), now(), jobPattern());
+        return read(() -> perJobCalculator().changeFailureRate(thirtyDaysAgo(), now(), jobPattern()),
+                notAvailable("Change Failure Rate"));
     }
 
     public List<RankedStage> getSlowestStages() {
         Map<String, List<Long>> stageDurations = new LinkedHashMap<>();
 
-        Map<Long, List<MetricsStore.StageRecord>> stagesByBuild = MetricsStore.getInstance().getStagesByBuild(
-                getBuilds().stream().map(b -> b.id).collect(java.util.stream.Collectors.toList()));
+        List<Long> buildIds = getBuilds().stream().map(b -> b.id).collect(java.util.stream.Collectors.toList());
+        Map<Long, List<MetricsStore.StageRecord>> stagesByBuild = read(
+                () -> MetricsStore.getInstance().getStagesByBuild(buildIds), Collections.emptyMap());
         for (BuildRecord build : getBuilds()) {
             for (MetricsStore.StageRecord stage : stagesByBuild.getOrDefault(build.id, Collections.emptyList())) {
                 stageDurations.computeIfAbsent(stage.stageName, k -> new ArrayList<>())

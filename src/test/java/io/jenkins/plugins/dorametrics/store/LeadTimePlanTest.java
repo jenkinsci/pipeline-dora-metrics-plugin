@@ -16,6 +16,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -111,7 +112,8 @@ class LeadTimePlanTest {
             List<long[]> rows = store.leadTimesOfJob("app (v1.2)+", now - 30 * DAY, now, pattern,
                     JobScope.excluding(Set.of()), null);
             assertEquals(LeadTimeStores.key(List.of(new long[] {now - 3 * DAY, DAY + 10 * MIN})), LeadTimeStores.key(rows));
-            assertTrue(store.leadTimes(now - 30 * DAY, now, pattern, JobScope.excluding(Set.of()), null).isEmpty(),
+            assertThrows(StoreUnavailableException.class,
+                    () -> store.leadTimes(now - 30 * DAY, now, pattern, JobScope.excluding(Set.of()), null),
                     "every job read, so the read fails on the other job's build");
         } finally {
             store.close();

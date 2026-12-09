@@ -174,6 +174,9 @@ function loadAll(initial) {
 
     Promise.all(loads).then(function() {
         if (current() && dashboard) dashboard.removeAttribute('aria-busy');
+        // every part now shows the chosen period, so the database could be read after all
+        var storeError = document.getElementById('dora-store-error');
+        if (current() && !initial && storeError && Object.keys(failedParts).length === 0) storeError.remove();
     });
 }
 

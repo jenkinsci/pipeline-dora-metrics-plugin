@@ -49,6 +49,16 @@ public final class TestStores {
         };
     }
 
+    /** A store whose reads of one job's builds throw {@code detail}, a failure that is not the database's. */
+    public static MetricsStore withFailingJobReads(Path dir, String detail) {
+        return new MetricsStore(url(dir)) {
+            @Override
+            public List<BuildRecord> getBuilds(String jobName, long fromTimestamp, long toTimestamp) {
+                throw new IllegalStateException(detail);
+            }
+        };
+    }
+
     /** A store whose reads of a whole period at once throw, so only a streamed read can answer. */
     public static MetricsStore withoutWholePeriodReads(Path dir) {
         return new MetricsStore(url(dir)) {

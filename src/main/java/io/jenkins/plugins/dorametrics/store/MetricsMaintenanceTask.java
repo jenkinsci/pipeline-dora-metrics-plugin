@@ -9,9 +9,10 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Periodic task that runs every hour and removes data older than retentionDays.
- * Exports run in {@link MetricsExportTask}, so an export endpoint that is slow or down
- * never holds this one up.
+ * Periodic task that runs every hour and removes data older than retentionDays. While reads of the
+ * database fail it also tries one, so the alert under Manage Jenkins goes away within the hour once
+ * they work, even if nothing else reads. Exports run in {@link MetricsExportTask}, so an export
+ * endpoint that is slow or down never holds this one up.
  */
 @Extension
 public class MetricsMaintenanceTask extends AsyncPeriodicWork {
@@ -37,7 +38,16 @@ public class MetricsMaintenanceTask extends AsyncPeriodicWork {
             // Cleanup old data
             long retainAfter = System.currentTimeMillis()
                     - ((long) config.getRetentionDays() * 86400_000);
-            MetricsStore.getInstance().cleanup(retainAfter);
+            MetricsStore store = MetricsStore.getInstance();
+            store.cleanup(retainAfter);
+            if (store.health().readOutage() != null) {
+                // the dashboard and the API may not be read for hours, so look again here
+                try {
+                    store.checkReadable();
+                } catch (StoreUnavailableException e) {
+                    LOGGER.fine("The metrics database still cannot be read");
+                }
+            }
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "DORA metrics maintenance failed", e);
         }

@@ -15,4 +15,12 @@ public final class StoreUnavailableException extends RuntimeException {
     public StoreUnavailableException(Throwable cause) {
         super(MESSAGE, cause);
     }
+
+    /**
+     * Without the cause, for an answer built from the innermost cause's message, as the MCP Server
+     * plugin builds a tool error. The store has already logged the cause.
+     */
+    public StoreUnavailableException() {
+        super(MESSAGE);
+    }
 }

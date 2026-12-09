@@ -4,42 +4,52 @@
     <l:main-panel>
         <link rel="stylesheet" href="${resURL}/plugin/pipeline-dora-metrics/css/dora-dashboard.css" type="text/css"/>
 
+        <j:set var="totalBuilds" value="${it.totalBuilds}"/>
+        <j:set var="successfulBuilds" value="${it.successfulBuilds}"/>
+        <j:set var="failedBuilds" value="${it.failedBuilds}"/>
+        <j:set var="avgDuration" value="${it.avgDurationFormatted}"/>
+        <j:set var="df" value="${it.deploymentFrequency}"/>
+        <j:set var="leadTime" value="${it.leadTime}"/>
+        <j:set var="mttr" value="${it.mttr}"/>
+        <j:set var="cfr" value="${it.changeFailureRate}"/>
+        <j:set var="slowestStages" value="${it.slowestStages}"/>
+        <j:set var="storeProblem" value="${it.storeProblem}"/>
+
         <div class="job-dora">
             <h2>DORA Metrics</h2>
             <div class="subtitle">${it.jobName} | ${it.periodLabel}</div>
+            <j:if test="${storeProblem != null}">
+                <div id="dora-store-error" class="jenkins-alert jenkins-alert-danger" role="alert">${storeProblem}</div>
+            </j:if>
 
             <div class="dora-cards">
                 <l:card title="Total Builds">
-                    <div class="dora-card-value">${it.totalBuilds}</div>
+                    <div class="dora-card-value"><j:choose><j:when test="${storeProblem != null}">N/A</j:when><j:otherwise>${totalBuilds}</j:otherwise></j:choose></div>
                 </l:card>
                 <l:card title="Success / Failed">
-                    <div class="dora-card-value">${it.successfulBuilds} / ${it.failedBuilds}</div>
+                    <div class="dora-card-value"><j:choose><j:when test="${storeProblem != null}">N/A</j:when><j:otherwise>${successfulBuilds} / ${failedBuilds}</j:otherwise></j:choose></div>
                 </l:card>
                 <l:card title="Avg Duration">
-                    <div class="dora-card-value">${it.avgDurationFormatted}</div>
+                    <div class="dora-card-value"><j:choose><j:when test="${storeProblem != null}">N/A</j:when><j:otherwise>${avgDuration}</j:otherwise></j:choose></div>
                 </l:card>
             </div>
 
             <div class="dora-cards">
-                <j:set var="df" value="${it.deploymentFrequency}"/>
                 <l:card title="Deploy Frequency">
                     <div class="dora-card-value">${df.displayValue}</div>
                     <span class="dora-card-band" style="background-color: ${df.band.color}">${df.band.label}</span>
                 </l:card>
 
-                <j:set var="leadTime" value="${it.leadTime}"/>
                 <l:card title="Lead Time">
                     <div class="dora-card-value">${leadTime.displayValue}</div>
                     <span class="dora-card-band" style="background-color: ${leadTime.band.color}">${leadTime.band.label}</span>
                 </l:card>
 
-                <j:set var="mttr" value="${it.mttr}"/>
                 <l:card title="MTTR">
                     <div class="dora-card-value">${mttr.displayValue}</div>
                     <span class="dora-card-band" style="background-color: ${mttr.band.color}">${mttr.band.label}</span>
                 </l:card>
 
-                <j:set var="cfr" value="${it.changeFailureRate}"/>
                 <l:card title="Failure Rate">
                     <div class="dora-card-value">${cfr.displayValue}</div>
                     <span class="dora-card-band" style="background-color: ${cfr.band.color}">${cfr.band.label}</span>
@@ -52,7 +62,7 @@
                     <tr><th>#</th><th>Stage</th><th>Avg Duration</th><th>Runs</th></tr>
                 </thead>
                 <tbody>
-                <j:forEach var="s" items="${it.slowestStages}" varStatus="i">
+                <j:forEach var="s" items="${slowestStages}" varStatus="i">
                     <tr>
                         <td>${i.index + 1}</td>
                         <td>${s.stageName}</td>
@@ -60,6 +70,7 @@
                         <td>${s.occurrences}</td>
                     </tr>
                 </j:forEach>
+                <j:if test="${storeProblem != null}"><tr><td colspan="4">N/A</td></tr></j:if>
                 </tbody>
             </table>
         </div>

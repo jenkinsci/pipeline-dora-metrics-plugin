@@ -5,6 +5,18 @@
         <script src="${resURL}/plugin/pipeline-dora-metrics/js/chart.min.js"></script>
         <link rel="stylesheet" href="${resURL}/plugin/pipeline-dora-metrics/css/dora-dashboard.css" type="text/css"/>
 
+        <j:set var="df" value="${it.deploymentFrequency}"/>
+        <j:set var="leadTime" value="${it.leadTime}"/>
+        <j:set var="mttr" value="${it.mttr}"/>
+        <j:set var="cfr" value="${it.changeFailureRate}"/>
+        <j:set var="slowestPipelines" value="${it.slowestPipelines}"/>
+        <j:set var="mostFailingPipelines" value="${it.mostFailingPipelines}"/>
+        <j:set var="mostImprovedPipelines" value="${it.mostImprovedPipelines}"/>
+        <j:set var="flakiestPipelines" value="${it.flakiestPipelines}"/>
+        <j:set var="slowestStages" value="${it.slowestStages}"/>
+        <j:set var="mostFailingStages" value="${it.mostFailingStages}"/>
+        <j:set var="storeProblem" value="${it.storeProblem}"/>
+
         <div class="dora-dashboard" data-top-n="${it.topN}" data-retention-days="${it.retentionDays}">
             <!-- Header -->
             <l:app-bar title="DORA Metrics Dashboard">
@@ -31,31 +43,30 @@
             </l:app-bar>
             <div id="dora-range-note" class="dora-range-note" role="status"></div>
             <div id="dora-load-error" class="dora-range-note dora-load-error" role="alert"></div>
+            <j:if test="${storeProblem != null}">
+                <div id="dora-store-error" class="jenkins-alert jenkins-alert-danger" role="alert">${storeProblem}</div>
+            </j:if>
 
             <!-- DORA Metric Cards using Jenkins l:card -->
             <div class="dora-cards" data-dora-part="cards">
-                <j:set var="df" value="${it.deploymentFrequency}"/>
                 <l:card title="Deployment Frequency">
                     <div class="dora-card-value" id="kpi-df-value">${df.displayValue}</div>
                     <span class="dora-card-band" id="kpi-df-band" style="background-color: ${df.band.color}">${df.band.label}</span>
                     <canvas class="dora-sparkline" id="spark-df" role="img" aria-label="Deployment frequency by day over the selected period"></canvas>
                 </l:card>
 
-                <j:set var="leadTime" value="${it.leadTime}"/>
                 <l:card title="Lead Time for Changes">
                     <div class="dora-card-value" id="kpi-lt-value">${leadTime.displayValue}</div>
                     <span class="dora-card-band" id="kpi-lt-band" style="background-color: ${leadTime.band.color}">${leadTime.band.label}</span>
                     <canvas class="dora-sparkline" id="spark-lt" role="img" aria-label="Lead time by day over the selected period"></canvas>
                 </l:card>
 
-                <j:set var="mttr" value="${it.mttr}"/>
                 <l:card title="Mean Time to Restore">
                     <div class="dora-card-value" id="kpi-mttr-value">${mttr.displayValue}</div>
                     <span class="dora-card-band" id="kpi-mttr-band" style="background-color: ${mttr.band.color}">${mttr.band.label}</span>
                     <canvas class="dora-sparkline" id="spark-mttr" role="img" aria-label="Time to restore by day over the selected period"></canvas>
                 </l:card>
 
-                <j:set var="cfr" value="${it.changeFailureRate}"/>
                 <l:card title="Change Failure Rate">
                     <div class="dora-card-value" id="kpi-cfr-value">${cfr.displayValue}</div>
                     <span class="dora-card-band" id="kpi-cfr-band" style="background-color: ${cfr.band.color}">${cfr.band.label}</span>
@@ -87,9 +98,10 @@
                             <table class="jenkins-table jenkins-table--small">
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Avg Duration</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-slowest">
-                                <j:forEach var="p" items="${it.slowestPipelines}" varStatus="i">
+                                <j:forEach var="p" items="${slowestPipelines}" varStatus="i">
                                     <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
+                                <j:if test="${storeProblem != null}"><tr><td colspan="4">N/A</td></tr></j:if>
                                 </tbody>
                             </table>
                         </l:card>
@@ -98,9 +110,10 @@
                             <table class="jenkins-table jenkins-table--small">
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Failure Rate</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-failing">
-                                <j:forEach var="p" items="${it.mostFailingPipelines}" varStatus="i">
+                                <j:forEach var="p" items="${mostFailingPipelines}" varStatus="i">
                                     <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
+                                <j:if test="${storeProblem != null}"><tr><td colspan="4">N/A</td></tr></j:if>
                                 </tbody>
                             </table>
                         </l:card>
@@ -109,9 +122,10 @@
                             <table class="jenkins-table jenkins-table--small">
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Change</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-improved">
-                                <j:forEach var="p" items="${it.mostImprovedPipelines}" varStatus="i">
+                                <j:forEach var="p" items="${mostImprovedPipelines}" varStatus="i">
                                     <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
+                                <j:if test="${storeProblem != null}"><tr><td colspan="4">N/A</td></tr></j:if>
                                 </tbody>
                             </table>
                             <p id="dora-improved-note" class="dora-improved-note"></p>
@@ -121,9 +135,10 @@
                             <table class="jenkins-table jenkins-table--small">
                                 <thead><tr><th>#</th><th>Pipeline</th><th>Flaky Score</th><th>Builds</th></tr></thead>
                                 <tbody id="rank-flakiest">
-                                <j:forEach var="p" items="${it.flakiestPipelines}" varStatus="i">
+                                <j:forEach var="p" items="${flakiestPipelines}" varStatus="i">
                                     <tr><td>${i.index + 1}</td><td><j:choose><j:when test="${p.deleted}"><span title="${p.jobName}">${p.name}</span>${' '}<span class="dora-deleted" data-deleted-at="${p.deletedAt}">${p.deletedLabel}</span></j:when><j:otherwise><a class="jenkins-table__link" href="${rootURL}/${it.jobUrl(p.jobName)}/dora-metrics/">${p.jobName}</a></j:otherwise></j:choose></td><td>${p.displayValue}</td><td>${p.buildCount}</td></tr>
                                 </j:forEach>
+                                <j:if test="${storeProblem != null}"><tr><td colspan="4">N/A</td></tr></j:if>
                                 </tbody>
                             </table>
                         </l:card>
@@ -140,9 +155,10 @@
                             <table class="jenkins-table jenkins-table--small">
                                 <thead><tr><th>#</th><th>Stage</th><th>Avg Duration</th><th>Runs</th></tr></thead>
                                 <tbody id="stage-slowest">
-                                <j:forEach var="s" items="${it.slowestStages}" varStatus="i">
+                                <j:forEach var="s" items="${slowestStages}" varStatus="i">
                                     <tr><td>${i.index + 1}</td><td>${s.stageName}</td><td>${s.displayValue}</td><td>${s.occurrences}</td></tr>
                                 </j:forEach>
+                                <j:if test="${storeProblem != null}"><tr><td colspan="4">N/A</td></tr></j:if>
                                 </tbody>
                             </table>
                         </l:card>
@@ -151,9 +167,10 @@
                             <table class="jenkins-table jenkins-table--small">
                                 <thead><tr><th>#</th><th>Stage</th><th>Failure Rate</th><th>Runs</th></tr></thead>
                                 <tbody id="stage-failing">
-                                <j:forEach var="s" items="${it.mostFailingStages}" varStatus="i">
+                                <j:forEach var="s" items="${mostFailingStages}" varStatus="i">
                                     <tr><td>${i.index + 1}</td><td>${s.stageName}</td><td>${s.displayValue}</td><td>${s.occurrences}</td></tr>
                                 </j:forEach>
+                                <j:if test="${storeProblem != null}"><tr><td colspan="4">N/A</td></tr></j:if>
                                 </tbody>
                             </table>
                         </l:card>

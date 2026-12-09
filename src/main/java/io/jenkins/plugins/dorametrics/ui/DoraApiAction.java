@@ -13,6 +13,7 @@ import io.jenkins.plugins.dorametrics.store.JobScope;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
 import io.jenkins.plugins.dorametrics.store.StoreHealth;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import io.jenkins.plugins.dorametrics.util.BadParameterException;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 import jenkins.model.Jenkins;
@@ -26,12 +27,12 @@ import org.kohsuke.stapler.verb.POST;
 import io.jenkins.plugins.dorametrics.util.Period;
 import java.io.IOException;
 import java.io.Writer;
-import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -130,7 +131,7 @@ public class DoraApiAction implements RootAction {
                                   @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
-        return new org.kohsuke.stapler.json.JsonHttpResponse(overviewJson(period), 200);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(orUnavailable(() -> overviewJson(period)), 200);
     }
 
     /*
@@ -165,7 +166,8 @@ public class DoraApiAction implements RootAction {
                                      @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
-        return new org.kohsuke.stapler.json.JsonHttpResponse(pipelinesJson(period, limit(limitParam)), 200);
+        int limit = limit(limitParam);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(orUnavailable(() -> pipelinesJson(period, limit)), 200);
     }
 
     static JSONObject pipelinesJson(Period period, int limit) {
@@ -198,7 +200,8 @@ public class DoraApiAction implements RootAction {
                                  @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
-        return new org.kohsuke.stapler.json.JsonHttpResponse(stagesJson(period, limit(limitParam)), 200);
+        int limit = limit(limitParam);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(orUnavailable(() -> stagesJson(period, limit)), 200);
     }
 
     static JSONObject stagesJson(Period period, int limit) {
@@ -238,7 +241,7 @@ public class DoraApiAction implements RootAction {
                                   @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = period(daysParam, fromParam, toParam, tzParam, TRENDS_DEFAULT_DAYS);
-        JSONObject json = trendsJson(period, jobName);
+        JSONObject json = orUnavailable(() -> trendsJson(period, jobName));
         if (json == null) {
             // Same answer for a job that does not exist and one the user may not read
             return org.kohsuke.stapler.HttpResponses.notFound();
@@ -310,7 +313,7 @@ public class DoraApiAction implements RootAction {
         long fromMs = period.fromMs;
 
         MetricsStore store = MetricsStore.getInstance();
-        JobScope scope = JobVisibility.scopeForCurrentUser(DoraGlobalConfiguration.get(), store);
+        JobScope scope = orUnavailable(() -> JobVisibility.scopeForCurrentUser(DoraGlobalConfiguration.get(), store));
         boolean csv = "csv".equalsIgnoreCase(format);
         // written as the builds are read, so a long period is never held in memory
         return new org.kohsuke.stapler.HttpResponse() {
@@ -318,29 +321,44 @@ public class DoraApiAction implements RootAction {
             public void generateResponse(org.kohsuke.stapler.StaplerRequest2 req,
                                           org.kohsuke.stapler.StaplerResponse2 rsp,
                                           Object node) throws java.io.IOException, jakarta.servlet.ServletException {
-                if (csv) {
-                    rsp.setContentType("text/csv;charset=UTF-8");
-                    rsp.setHeader("Content-Disposition", "attachment; filename=dora-metrics-export.csv");
-                } else {
-                    rsp.setStatus(200);
-                    rsp.setContentType("application/json;charset=UTF-8");
+                try {
+                    writeExport(store, fromMs, toMs, days, period.zone.getId(), scope, csv, () -> {
+                        if (csv) {
+                            rsp.setContentType("text/csv;charset=UTF-8");
+                            rsp.setHeader("Content-Disposition", "attachment; filename=dora-metrics-export.csv");
+                        } else {
+                            rsp.setStatus(200);
+                            rsp.setContentType("application/json;charset=UTF-8");
+                        }
+                        return rsp.getWriter();
+                    });
+                } catch (StoreUnavailableException e) {
+                    // nothing has been sent, so the whole answer can still be the error
+                    unavailable().generateResponse(req, rsp, node);
                 }
-                writeExport(store, fromMs, toMs, days, period.zone.getId(), scope, csv, rsp.getWriter());
             }
         };
     }
 
     private static final String CSV_HEADER = "job_name,build_number,timestamp,duration_ms,result,trigger_type,branch\n";
 
+    /** Opens the export's answer, its status and headers set. */
+    @FunctionalInterface
+    interface ExportAnswer {
+        Writer open() throws IOException;
+    }
+
     /**
-     * Writes the export of the builds in the window as they are read. A read that fails before
-     * the first build gives an empty export and a warning in the log. One that fails after it
-     * ends the export there, with a warning in the log. A JSON export then lacks its closing
-     * brackets, so it does not parse. A CSV export ends after its last complete row.
+     * Writes the export of the builds in the window as they are read. The answer is opened only
+     * when the first page of builds has been read, so a read that fails before that throws
+     * {@link StoreUnavailableException} with nothing sent. One that fails on a later page ends the
+     * export there, with a warning in the log. A JSON export then lacks its closing brackets, so
+     * it does not parse. A CSV export ends after its last complete row.
      */
     static void writeExport(MetricsStore store, long fromMs, long toMs, int days, String zone, JobScope scope,
-                            boolean csv, Writer out) throws IOException {
+                            boolean csv, ExportAnswer answer) throws IOException {
         long[] written = {-1};
+        Writer[] opened = {null};
         try {
             store.streamAllBuilds(fromMs, toMs, scope, !csv, new MetricsStore.BuildSink() {
                 // the user's jobs were worked out when the request started, and every page is a read
@@ -354,12 +372,14 @@ public class DoraApiAction implements RootAction {
 
                 @Override
                 public void start(long total) throws IOException {
-                    out.write(csv ? CSV_HEADER : jsonExportHead(days, zone, total));
+                    opened[0] = answer.open();
+                    opened[0].write(csv ? CSV_HEADER : jsonExportHead(days, zone, total));
                     written[0] = 0;
                 }
 
                 @Override
                 public void build(BuildRecord b, List<MetricsStore.StageRecord> stages) throws IOException {
+                    Writer out = opened[0];
                     if (csv) {
                         // a plain \n on every platform, so the export does not depend on the controller's OS
                         out.write(String.format(Locale.ROOT, "%s,%d,%d,%d,%s,%s,%s",
@@ -384,21 +404,39 @@ public class DoraApiAction implements RootAction {
                     written[0]++;
                 }
             });
-        } catch (SQLException e) {
-            if (written[0] >= 0) {
-                // the answer is under way and can no longer become an error, so it stops here, and a
-                // JSON export is left without its closing brackets so that it does not parse
-                LOGGER.log(Level.WARNING, "The export was cut short after " + written[0] + " builds, reading them failed", e);
-                out.close();
-                return;
+        } catch (StoreUnavailableException e) {
+            if (opened[0] == null) {
+                throw e;
             }
-            LOGGER.log(Level.WARNING, "Failed to query all builds", e);
-            out.write(csv ? CSV_HEADER : jsonExportHead(days, zone, 0));
+            // the answer is under way and can no longer become an error, so it stops here, and a
+            // JSON export is left without its closing brackets so that it does not parse
+            LOGGER.log(Level.WARNING, "The export was cut short after " + written[0] + " builds, reading them failed", e);
+            opened[0].close();
+            return;
         }
+        Writer out = opened[0];
         if (!csv) {
             out.write("]}");
         }
         out.close();
+    }
+
+    /**
+     * The answer while the database cannot be read: 503, as Jenkins answers while it is not ready,
+     * with the same message for every user, which names no file and no SQLite error.
+     */
+    private static org.kohsuke.stapler.json.JsonHttpResponse unavailable() {
+        return new org.kohsuke.stapler.json.JsonHttpResponse(
+                new JSONObject().element("error", StoreUnavailableException.MESSAGE), 503);
+    }
+
+    /** What {@code read} gives, or a 503 when the database cannot be read, never an empty answer in its place. */
+    private static <T> T orUnavailable(Supplier<T> read) {
+        try {
+            return read.get();
+        } catch (StoreUnavailableException e) {
+            throw unavailable();
+        }
     }
 
     /** What the JSON export starts with, written by JSONObject as the whole answer would be, up to its builds. */

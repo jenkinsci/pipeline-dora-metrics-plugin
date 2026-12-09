@@ -56,6 +56,9 @@ public class MetricsExportTask extends AsyncPeriodicWork {
         try {
             MetricsExporter.exportFinishedBetween(after, now);
             recordSuccess(now);
+        } catch (StoreUnavailableException e) {
+            // the store has logged why, once for the whole outage
+            LOGGER.warning("DORA metrics export could not read the database, it will be tried again within the hour");
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "DORA metrics export failed, it will be tried again within the hour", e);
         }

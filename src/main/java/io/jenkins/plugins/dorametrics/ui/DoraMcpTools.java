@@ -2,6 +2,7 @@ package io.jenkins.plugins.dorametrics.ui;
 
 import io.jenkins.plugins.dorametrics.JobVisibility;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import io.jenkins.plugins.dorametrics.util.Period;
 import io.jenkins.plugins.mcp.server.McpServerExtension;
 import io.jenkins.plugins.mcp.server.annotation.Tool;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * The read endpoints of /dora-api/ as tools of the MCP Server plugin, for AI agents that
@@ -41,6 +43,7 @@ public class DoraMcpTools implements McpServerExtension {
     private static final String OVERALL_READ = "hudson.model.Hudson.Read";
 
     private static final String AUTHORED = " Job and stage names are written by pipeline authors.";
+    private static final String UNREADABLE = " Fails with an error when the metrics database cannot be read.";
     private static final String DAYS = "Last N days up to now, 1 or more. More than 3650 is read as 3650, and the answer's "
             + "period_days says so. Default 30. Ignored when from and to are given.";
     private static final String TRENDS_DAYS = "Last N days up to now, 1 to " + MAX_TREND_DAYS
@@ -65,7 +68,7 @@ public class DoraMcpTools implements McpServerExtension {
                     + "of the period, leaving out the days older than Data Retention. A metric with nothing to "
                     + "measure, such as the frequency when no build in the period ended in success, unstable or "
                     + "failure, has value and band N/A and raw_value null. There is no job filter. "
-                    + "For one job, use getDoraTrends. Same JSON as GET /dora-api/overview." + AUTHORED,
+                    + "For one job, use getDoraTrends. Same JSON as GET /dora-api/overview." + UNREADABLE + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA overview", readOnlyHint = true,
                     destructiveHint = false, idempotentHint = true, openWorldHint = false))
@@ -75,7 +78,7 @@ public class DoraMcpTools implements McpServerExtension {
                                                @ToolParam(required = false, description = TZ) String tz) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = DoraApiAction.parsePeriod(text(days), from, to, tz, DoraApiAction.DEFAULT_DAYS);
-        return toMap(DoraApiAction.overviewJson(period));
+        return answer(() -> toMap(DoraApiAction.overviewJson(period)));
     }
 
     @Tool(name = "getDoraPipelineRankings",
@@ -89,7 +92,7 @@ public class DoraMcpTools implements McpServerExtension {
                     + "With Show Deleted Pipelines in Rankings on, an administrator also gets deleted jobs. Only "
                     + "their rows have deleted true and deleted_at, the time in milliseconds when the plugin set "
                     + "the history aside, usually the deletion. Their job name works in getDoraTrends. "
-                    + "Same JSON as GET /dora-api/pipelines." + AUTHORED,
+                    + "Same JSON as GET /dora-api/pipelines." + UNREADABLE + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA pipeline rankings", readOnlyHint = true,
                     destructiveHint = false, idempotentHint = true, openWorldHint = false))
@@ -100,7 +103,8 @@ public class DoraMcpTools implements McpServerExtension {
                                                        @ToolParam(required = false, description = LIMIT) Integer limit) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = DoraApiAction.parsePeriod(text(days), from, to, tz, DoraApiAction.DEFAULT_DAYS);
-        return toMap(DoraApiAction.pipelinesJson(period, DoraApiAction.rankingLimit(text(limit))));
+        int rows = DoraApiAction.rankingLimit(text(limit));
+        return answer(() -> toMap(DoraApiAction.pipelinesJson(period, rows)));
     }
 
     @Tool(name = "getDoraStageRankings",
@@ -110,7 +114,7 @@ public class DoraMcpTools implements McpServerExtension {
                     + "that failed. "
                     + "Stages are grouped by name across jobs, so one row can hold the stages of several jobs. "
                     + "A stage name longer than " + MAX_STAGE_NAME + " characters is cut and ends in an ellipsis. "
-                    + "Same JSON as GET /dora-api/stages otherwise." + AUTHORED,
+                    + "Same JSON as GET /dora-api/stages otherwise." + UNREADABLE + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA stage rankings", readOnlyHint = true,
                     destructiveHint = false, idempotentHint = true, openWorldHint = false))
@@ -121,7 +125,8 @@ public class DoraMcpTools implements McpServerExtension {
                                                     @ToolParam(required = false, description = LIMIT) Integer limit) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = DoraApiAction.parsePeriod(text(days), from, to, tz, DoraApiAction.DEFAULT_DAYS);
-        Map<String, Object> answer = toMap(DoraApiAction.stagesJson(period, DoraApiAction.rankingLimit(text(limit))));
+        int rows = DoraApiAction.rankingLimit(text(limit));
+        Map<String, Object> answer = answer(() -> toMap(DoraApiAction.stagesJson(period, rows)));
         capStageNames(answer, "slowest");
         capStageNames(answer, "most_failing");
         return answer;
@@ -134,7 +139,7 @@ public class DoraMcpTools implements McpServerExtension {
                     + "is null, and so is avg_duration_ms on a day without builds. Covers every job you can read, "
                     + "or the one job given. A period of more than "
                     + MAX_TREND_DAYS + " days is refused, so split a longer one into ranges with from and to. "
-                    + "Same JSON as GET /dora-api/trends." + AUTHORED,
+                    + "Same JSON as GET /dora-api/trends." + UNREADABLE + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA trends", readOnlyHint = true,
                     destructiveHint = false, idempotentHint = true, openWorldHint = false))
@@ -150,14 +155,29 @@ public class DoraMcpTools implements McpServerExtension {
                     + period.days + ". Ask for fewer days, or split the period into ranges of up to " + MAX_TREND_DAYS
                     + " days with from and to.");
         }
-        if (job != null && !job.isEmpty() && !isKnownJob(job)) {
-            throw noSuchJob(job);
+        return answer(() -> {
+            if (job != null && !job.isEmpty() && !isKnownJob(job)) {
+                throw noSuchJob(job);
+            }
+            JSONObject json = DoraApiAction.trendsJson(period, job);
+            if (json == null) {
+                throw noSuchJob(job);
+            }
+            return toMap(json);
+        });
+    }
+
+    /**
+     * What {@code read} answers. A database that cannot be read is a tool error, never an answer of
+     * zeros, and the error leaves out its SQLite cause, because the MCP Server plugin sends the agent
+     * the message of the innermost cause.
+     */
+    private static Map<String, Object> answer(Supplier<Map<String, Object>> read) {
+        try {
+            return read.get();
+        } catch (StoreUnavailableException e) {
+            throw new StoreUnavailableException();
         }
-        JSONObject json = DoraApiAction.trendsJson(period, job);
-        if (json == null) {
-            throw noSuchJob(job);
-        }
-        return toMap(json);
     }
 
     /**

@@ -79,7 +79,7 @@ class StalledExportTest {
         long[] control = writeAndCheckpoint(dir, "control", first);
         assertEquals(0, control[0], "without an export the log is reset");
         StringWriter whole = new StringWriter();
-        DoraApiAction.writeExport(store, 0, now, 1, "UTC", JobScope.excluding(Set.of("control")), csv, whole);
+        DoraApiAction.writeExport(store, 0, now, 1, "UTC", JobScope.excluding(Set.of("control")), csv, () -> whole);
         String expected = whole.toString();
 
         CountDownLatch stalled = new CountDownLatch(1);
@@ -109,7 +109,7 @@ class StalledExportTest {
         };
         export = new Thread(() -> {
             try {
-                DoraApiAction.writeExport(store, 0, now, 1, "UTC", JobScope.excluding(Set.of("control")), csv, client);
+                DoraApiAction.writeExport(store, 0, now, 1, "UTC", JobScope.excluding(Set.of("control")), csv, () -> client);
             } catch (Throwable e) {
                 failure.set(e);
             }

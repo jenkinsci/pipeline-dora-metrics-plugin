@@ -26,6 +26,7 @@ import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * SQLite embedded database for storing build metrics.
@@ -58,8 +59,11 @@ public class MetricsStore {
     // lock, and the -wal and -shm files are not created and removed again for every write.
     private final ReentrantLock writeLock = new ReentrantLock();
     private Connection writeConnection;
-    /** Which file the shared write connection has open, so a file swapped or deleted under it is noticed. */
-    private Object writeFileKey;
+    /**
+     * Which file the shared write connection has open, so a file swapped or deleted under it is
+     * noticed. Set under the write lock and read by every read, so volatile.
+     */
+    private volatile Object writeFileKey;
     /** How long a write waits for another write in this process, as busy_timeout does for other processes. */
     long writeLockTimeoutMs = 5000;
     /** How many builds each read of a streamed read takes, which bounds its memory and how long one read lasts. */
@@ -299,6 +303,67 @@ public class MetricsStore {
         LOGGER.log(StoreHealth.isOutage(e) ? Level.FINE : Level.WARNING, what, e);
     }
 
+    @FunctionalInterface
+    private interface Read<T, X extends Exception> {
+        T run(Connection conn) throws SQLException, X;
+    }
+
+    /**
+     * Runs {@code read} on a connection of its own and records the outcome in {@link #health()}.
+     * The connection is closed whatever happens, which also ends a read transaction left open. A
+     * read that fails, a connection that cannot open included, throws
+     * {@link StoreUnavailableException}, so no caller can take it for a store with nothing in it.
+     * What {@code read} throws itself, such as a sink that cannot write, passes through as it is.
+     */
+    private <T, X extends Exception> T read(Read<T, X> read) throws X {
+        T result;
+        try {
+            Connection conn = getConnection();
+            try {
+                result = read.run(conn);
+            } finally {
+                closeQuietly(conn);
+            }
+        } catch (SQLException e) {
+            readFailed(e);
+            throw new StoreUnavailableException(e);
+        }
+        readSucceeded();
+        return result;
+    }
+
+    private void readFailed(SQLException e) {
+        if (health.failed(StoreHealth.Side.READ, e)) {
+            LOGGER.log(Level.WARNING, "Pipeline DORA Metrics: cannot read the database at " + location()
+                    + ", so the dashboard, the REST API and the MCP tools say the metrics are not available until it"
+                    + " works again. Manage Jenkins shows why", e);
+        } else {
+            LOGGER.log(Level.FINE, "Pipeline DORA Metrics: a read of the database failed", e);
+        }
+    }
+
+    private void readSucceeded() {
+        StoreHealth.Outage ended = health.succeeded(StoreHealth.Side.READ);
+        if (ended != null) {
+            LOGGER.info("Pipeline DORA Metrics: the database can be read again, after " + ended.failures
+                    + " failed reads");
+        }
+    }
+
+    /**
+     * Reads one row, so a read outage ends once reads work again even when nothing else reads.
+     *
+     * @throws StoreUnavailableException when the database still cannot be read
+     */
+    public void checkReadable() {
+        read(conn -> {
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT 1 FROM builds LIMIT 1")) {
+                return rs.next();
+            }
+        });
+    }
+
     private String location() {
         return dbFile != null ? dbFile.getPath() : dbUrl;
     }
@@ -332,15 +397,10 @@ public class MetricsStore {
         }
         try {
             if (writeFileKey != null && !writeFileKey.equals(fileKey())) {
-                // the file was deleted or replaced: writing on would go to a file nobody reads
+                // the file was deleted or replaced: writing on would go to a file nobody reads, and
+                // getConnection refuses the new one while the old file's log is still next to it
                 closeQuietly(writeConnection);
                 writeConnection = null;
-                if (new File(dbFile.getPath() + "-wal").length() > 0) {
-                    // and SQLite would read the old file's pages from its log over whatever is there now
-                    throw new org.sqlite.SQLiteException("metrics.db was deleted or replaced while Jenkins was "
-                            + "running, and the write-ahead log of the old file is still next to it",
-                            org.sqlite.SQLiteErrorCode.SQLITE_READONLY_DBMOVED);
-                }
             }
             if (writeConnection == null || writeConnection.isClosed()) {
                 writeConnection = getConnection();
@@ -382,6 +442,14 @@ public class MetricsStore {
         if (schemaReady && dbFile != null && !dbFile.exists()) {
             // SQLite would start an empty file here and delete the log the missing one left behind
             throw new org.sqlite.SQLiteException("metrics.db is missing", org.sqlite.SQLiteErrorCode.SQLITE_CANTOPEN);
+        }
+        Object opened = writeFileKey;
+        if (opened != null && !opened.equals(fileKey()) && new File(dbFile.getPath() + "-wal").length() > 0) {
+            // SQLite would read the old file's pages from its log over the file there now, and then
+            // delete the log, so neither a read nor a write may open a replaced file
+            throw new org.sqlite.SQLiteException("metrics.db was deleted or replaced while Jenkins was "
+                    + "running, and the write-ahead log of the old file is still next to it",
+                    org.sqlite.SQLiteErrorCode.SQLITE_READONLY_DBMOVED);
         }
         Connection conn = DriverManager.getConnection(dbUrl);
         try {
@@ -749,24 +817,24 @@ public class MetricsStore {
     }
 
     // === Read operations ===
+    // Each throws StoreUnavailableException when the database cannot be read, never an empty answer.
 
     public List<BuildRecord> getBuilds(String jobName, long fromTimestamp, long toTimestamp) {
-        List<BuildRecord> records = new ArrayList<>();
         String sql = "SELECT * FROM builds WHERE job_name = ? AND timestamp BETWEEN ? AND ? ORDER BY timestamp";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, jobName);
-            ps.setLong(2, fromTimestamp);
-            ps.setLong(3, toTimestamp);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    records.add(BuildRecord.fromResultSet(rs));
+        return read(conn -> {
+            List<BuildRecord> records = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, jobName);
+                ps.setLong(2, fromTimestamp);
+                ps.setLong(3, toTimestamp);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        records.add(BuildRecord.fromResultSet(rs));
+                    }
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query builds for " + jobName, e);
-        }
-        return records;
+            return records;
+        });
     }
 
     public List<BuildRecord> getAllBuilds(long fromTimestamp, long toTimestamp) {
@@ -780,22 +848,21 @@ public class MetricsStore {
 
     /** All builds in the window of the jobs in scope. */
     public List<BuildRecord> getAllBuilds(long fromTimestamp, long toTimestamp, JobScope scope) {
-        List<BuildRecord> records = new ArrayList<>();
         String sql = "SELECT * FROM builds" + startedBetween(scope) + " ORDER BY timestamp";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, fromTimestamp);
-            ps.setLong(2, toTimestamp);
-            scope.bind(ps, 3);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    records.add(BuildRecord.fromResultSet(rs));
+        return read(conn -> {
+            List<BuildRecord> records = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, fromTimestamp);
+                ps.setLong(2, toTimestamp);
+                scope.bind(ps, 3);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        records.add(BuildRecord.fromResultSet(rs));
+                    }
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query all builds", e);
-        }
-        return records;
+            return records;
+        });
     }
 
     private static String startedBetween(JobScope scope) {
@@ -825,11 +892,12 @@ public class MetricsStore {
     /**
      * The builds {@link #getAllBuilds(long, long, JobScope)} returns, in the same order, handed to
      * {@code sink} as they are read rather than kept, in pages as {@link #streamPages} reads them.
-     * When {@code counted}, {@code start} gets their number. Unlike getAllBuilds this throws when
-     * a read fails, so a caller never takes part of a period for all of it.
+     * When {@code counted}, {@code start} gets their number. A read that fails throws after
+     * handing over the pages before it, so a caller never takes part of a period for all of it,
+     * and {@code start} is not called when the first page fails.
      */
     public void streamAllBuilds(long fromTimestamp, long toTimestamp, JobScope scope, boolean counted,
-                                BuildSink sink) throws SQLException, IOException {
+                                BuildSink sink) throws IOException {
         streamPages(startedBetween(scope), fromTimestamp, toTimestamp, scope, counted, false, sink);
     }
 
@@ -853,11 +921,11 @@ public class MetricsStore {
      * takes them no read transaction stays open, and SQLite can still reset its write-ahead log.
      * The first page is read before {@code start} is called, in one transaction with the highest
      * build id there is then and, when {@code counted}, the count. Every later page stops at that
-     * id, so a build recorded meanwhile is not in the read. A read that fails throws, after
-     * {@code sink} got the pages before it.
+     * id, so a build recorded meanwhile is not in the read. A read that fails throws
+     * {@link StoreUnavailableException}, after {@code sink} got the pages before it.
      */
     private void streamPages(String where, long lower, long upper, JobScope scope, boolean counted,
-                             boolean withStages, BuildSink sink) throws SQLException, IOException {
+                             boolean withStages, BuildSink sink) throws IOException {
         Page page = readPage(where, lower, upper, scope, counted, withStages, null, null);
         sink.start(page.total);
         while (true) {
@@ -878,7 +946,7 @@ public class MetricsStore {
 
     /** One page of {@link #streamPages}: the first when {@code previous} is null, else the one after {@code after}. */
     private Page readPage(String where, long lower, long upper, JobScope scope, boolean counted, boolean withStages,
-                          Page previous, BuildRecord after) throws SQLException {
+                          Page previous, BuildRecord after) {
         String builds = "SELECT * FROM builds" + where + " AND id <= ?"
                 + (after == null ? "" : " AND timestamp >= ? AND (timestamp > ? OR id > ?)")
                 + " ORDER BY timestamp, id LIMIT ?";
@@ -887,7 +955,7 @@ public class MetricsStore {
                         + " s.result AS stage_result FROM (" + builds + ") b"
                         + " LEFT JOIN stages s ON s.build_id = b.id ORDER BY b.timestamp, b.id, s.id"
                 : builds;
-        try (Connection conn = getConnection()) {
+        return read(conn -> {
             long lastId;
             long total = -1;
             if (previous == null) {
@@ -938,7 +1006,7 @@ public class MetricsStore {
                 conn.commit();
             }
             return page;
-        }
+        });
     }
 
     private static long count(Connection conn, String where, long fromMs, long toMs, JobScope scope, long lastId)
@@ -965,7 +1033,6 @@ public class MetricsStore {
 
     /** As above, over the jobs in scope. */
     public java.util.Map<String, Long> failureStreaksOpenAt(long beforeMs, JobScope scope, String branchPattern) {
-        java.util.Map<String, Long> starts = new java.util.HashMap<>();
         String sql = "SELECT f.job_name, MIN(f.timestamp) FROM builds f"
                 + " WHERE f.timestamp < ? AND f.result = 'FAILURE'"
                 + branchCondition("f.branch", branchPattern)
@@ -974,27 +1041,32 @@ public class MetricsStore {
                 + branchCondition("s.branch", branchPattern) + ")"
                 + scope.condition("f.job_name")
                 + " GROUP BY f.job_name";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            int index = 1;
-            ps.setLong(index++, beforeMs);
-            if (branchPattern != null) {
-                ps.setString(index++, branchPattern);
-            }
-            ps.setLong(index++, beforeMs);
-            if (branchPattern != null) {
-                ps.setString(index++, branchPattern);
-            }
-            scope.bind(ps, index);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    starts.put(rs.getString(1), rs.getLong(2));
+        return read(conn -> {
+            java.util.Map<String, Long> starts = new java.util.HashMap<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                int index = 1;
+                ps.setLong(index++, beforeMs);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
                 }
+                ps.setLong(index++, beforeMs);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                scope.bind(ps, index);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        starts.put(rs.getString(1), rs.getLong(2));
+                    }
+                }
+            } catch (SQLException e) {
+                if (!patternFailed(e)) {
+                    throw e;
+                }
+                LOGGER.log(Level.WARNING, "Failed to query open failure streaks", e);
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query open failure streaks", e);
-        }
-        return starts;
+            return starts;
+        });
     }
 
     /**
@@ -1003,23 +1075,22 @@ public class MetricsStore {
      * ran at {@code afterMs} could not have seen yet, however long before that the build started.
      */
     public List<BuildRecord> getBuildsFinishedBetween(long afterMs, long untilMs, Set<String> excludedJobs) {
-        List<BuildRecord> records = new ArrayList<>();
         JobScope scope = JobScope.excluding(excludedJobs);
         String sql = "SELECT * FROM builds" + finishedBetween(scope) + " ORDER BY timestamp";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, afterMs);
-            ps.setLong(2, untilMs);
-            scope.bind(ps, 3);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    records.add(BuildRecord.fromResultSet(rs));
+        return read(conn -> {
+            List<BuildRecord> records = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, afterMs);
+                ps.setLong(2, untilMs);
+                scope.bind(ps, 3);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        records.add(BuildRecord.fromResultSet(rs));
+                    }
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query finished builds", e);
-        }
-        return records;
+            return records;
+        });
     }
 
     private static String finishedBetween(JobScope scope) {
@@ -1029,67 +1100,62 @@ public class MetricsStore {
     /**
      * The builds {@link #getBuildsFinishedBetween} returns, in the same order, each with its
      * stages, handed to {@code sink} as they are read rather than kept, in pages as
-     * {@link #streamPages} reads them, and counted. Throws when a read fails.
+     * {@link #streamPages} reads them, and counted. Throws when a read fails, as
+     * {@link #streamAllBuilds} does.
      */
     public void streamBuildsFinishedBetween(long afterMs, long untilMs, Set<String> excludedJobs, BuildSink sink)
-            throws SQLException, IOException {
+            throws IOException {
         JobScope scope = JobScope.excluding(excludedJobs);
         // ties on start time in the id order getBuildsFinishedBetween reads them in, through idx_builds_timestamp
         streamPages(finishedBetween(scope), afterMs, untilMs, scope, true, true, sink);
     }
 
     public List<String> getAllJobNames() {
-        List<String> names = new ArrayList<>();
         String sql = "SELECT DISTINCT job_name FROM builds ORDER BY job_name";
-        try (Connection conn = getConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-            while (rs.next()) {
-                names.add(rs.getString("job_name"));
+        return read(conn -> {
+            List<String> names = new ArrayList<>();
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery(sql)) {
+                while (rs.next()) {
+                    names.add(rs.getString("job_name"));
+                }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query job names", e);
-        }
-        return names;
+            return names;
+        });
     }
 
     public long getEarliestCommitTimestamp(long buildId) {
         String sql = "SELECT MIN(timestamp) FROM commits WHERE build_id = ?";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, buildId);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    return rs.getLong(1);
+        return read(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, buildId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getLong(1) : 0L;
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query earliest commit", e);
-        }
-        return 0;
+        });
     }
 
     public List<StageRecord> getStages(long buildId) {
-        List<StageRecord> records = new ArrayList<>();
         String sql = "SELECT * FROM stages WHERE build_id = ? ORDER BY id";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, buildId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    records.add(new StageRecord(
-                            rs.getLong("id"),
-                            rs.getLong("build_id"),
-                            rs.getString("stage_name"),
-                            rs.getLong("duration_ms"),
-                            rs.getString("result")
-                    ));
+        return read(conn -> {
+            List<StageRecord> records = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, buildId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        records.add(new StageRecord(
+                                rs.getLong("id"),
+                                rs.getLong("build_id"),
+                                rs.getString("stage_name"),
+                                rs.getLong("duration_ms"),
+                                rs.getString("result")
+                        ));
+                    }
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query stages", e);
-        }
-        return records;
+            return records;
+        });
     }
 
     /**
@@ -1098,9 +1164,9 @@ public class MetricsStore {
      * a month of history slow.
      */
     public java.util.Map<Long, List<StageRecord>> getStagesByBuild(java.util.Collection<Long> buildIds) {
-        java.util.Map<Long, List<StageRecord>> byBuild = new java.util.HashMap<>();
         List<Long> ids = new ArrayList<>(buildIds);
-        try (Connection conn = getConnection()) {
+        return read(conn -> {
+            java.util.Map<Long, List<StageRecord>> byBuild = new java.util.HashMap<>();
             for (int start = 0; start < ids.size(); start += STAGE_BATCH) {
                 List<Long> chunk = ids.subList(start, Math.min(ids.size(), start + STAGE_BATCH));
                 StringBuilder sql = new StringBuilder("SELECT * FROM stages WHERE build_id IN (");
@@ -1125,10 +1191,8 @@ public class MetricsStore {
                     }
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "Failed to query stages", e);
-        }
-        return byBuild;
+            return byBuild;
+        });
     }
 
     private static final int STAGE_BATCH = 500;
@@ -1258,39 +1322,43 @@ public class MetricsStore {
 
     private List<long[]> leadTimes(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
                                    String branchPattern) {
-        List<long[]> rows = new ArrayList<>();
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
         String sql = leadTimesSql(jobName != null, filtered, scope, branchPattern);
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            int index = 1;
-            if (jobName != null) {
-                ps.setString(index++, jobName);
+        return read(conn -> {
+            List<long[]> rows = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                int index = 1;
+                if (jobName != null) {
+                    ps.setString(index++, jobName);
+                }
+                ps.setLong(index++, fromMs);
+                ps.setLong(index++, toMs);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                if (filtered) {
+                    ps.setString(index++, jobPattern);
+                }
+                index = scope.bind(ps, index);
+                ps.setLong(index++, fromMs);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                ps.setLong(index++, toMs);
+                if (branchPattern != null) {
+                    ps.setString(index, branchPattern);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    foldLeadTimes(rs, fromMs, toMs, rows);
+                }
+            } catch (SQLException e) {
+                if (!patternFailed(e)) {
+                    throw e;
+                }
+                LOGGER.log(Level.FINE, "lead time query failed", e);
             }
-            ps.setLong(index++, fromMs);
-            ps.setLong(index++, toMs);
-            if (branchPattern != null) {
-                ps.setString(index++, branchPattern);
-            }
-            if (filtered) {
-                ps.setString(index++, jobPattern);
-            }
-            index = scope.bind(ps, index);
-            ps.setLong(index++, fromMs);
-            if (branchPattern != null) {
-                ps.setString(index++, branchPattern);
-            }
-            ps.setLong(index++, toMs);
-            if (branchPattern != null) {
-                ps.setString(index, branchPattern);
-            }
-            try (ResultSet rs = ps.executeQuery()) {
-                foldLeadTimes(rs, fromMs, toMs, rows);
-            }
-        } catch (SQLException e) {
-            LOGGER.log(Level.FINE, "lead time query failed", e);
-        }
-        return rows;
+            return rows;
+        });
     }
 
     /**
@@ -1365,7 +1433,6 @@ public class MetricsStore {
             LOGGER.warning("Rejected invalid orderBy: " + orderBy);
             return Collections.emptyList();
         }
-        List<JobStats> results = new ArrayList<>();
         String sql = "SELECT job_name, COUNT(*) as total, "
                 + "AVG(duration_ms) as avg_dur, "
                 + "SUM(CASE WHEN result = 'FAILURE' THEN 1 ELSE 0 END) as failures, "
@@ -1373,25 +1440,25 @@ public class MetricsStore {
                 + "FROM builds WHERE timestamp BETWEEN ? AND ?" + finished("result")
                 + scope.condition("job_name")
                 + " GROUP BY job_name ORDER BY " + orderBy + " LIMIT ?";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, fromMs);
-            ps.setLong(2, toMs);
-            ps.setInt(scope.bind(ps, 3), limit);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    results.add(new JobStats(
-                            rs.getString("job_name"),
-                            rs.getInt("total"),
-                            rs.getDouble("avg_dur"),
-                            rs.getInt("failures")
-                    ));
+        return read(conn -> {
+            List<JobStats> results = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, fromMs);
+                ps.setLong(2, toMs);
+                ps.setInt(scope.bind(ps, 3), limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        results.add(new JobStats(
+                                rs.getString("job_name"),
+                                rs.getInt("total"),
+                                rs.getDouble("avg_dur"),
+                                rs.getInt("failures")
+                        ));
+                    }
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "getJobStats query failed", e);
-        }
-        return results;
+            return results;
+        });
     }
 
     public List<StageStats> getStageStats(long fromMs, long toMs, int limit, String orderBy) {
@@ -1409,7 +1476,6 @@ public class MetricsStore {
             LOGGER.warning("Rejected invalid orderBy: " + orderBy);
             return Collections.emptyList();
         }
-        List<StageStats> results = new ArrayList<>();
         String sql = "SELECT s.stage_name, COUNT(*) as total, "
                 + "AVG(s.duration_ms) as avg_dur, "
                 + "SUM(CASE WHEN s.result = 'FAILURE' THEN 1 ELSE 0 END) as failures, "
@@ -1418,25 +1484,25 @@ public class MetricsStore {
                 + "WHERE b.timestamp BETWEEN ? AND ?" + finished("b.result") + finished("s.result")
                 + scope.condition("b.job_name")
                 + " GROUP BY s.stage_name ORDER BY " + orderBy + " LIMIT ?";
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, fromMs);
-            ps.setLong(2, toMs);
-            ps.setInt(scope.bind(ps, 3), limit);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    results.add(new StageStats(
-                            rs.getString("stage_name"),
-                            rs.getInt("total"),
-                            rs.getDouble("avg_dur"),
-                            rs.getInt("failures")
-                    ));
+        return read(conn -> {
+            List<StageStats> results = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, fromMs);
+                ps.setLong(2, toMs);
+                ps.setInt(scope.bind(ps, 3), limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        results.add(new StageStats(
+                                rs.getString("stage_name"),
+                                rs.getInt("total"),
+                                rs.getDouble("avg_dur"),
+                                rs.getInt("failures")
+                        ));
+                    }
                 }
             }
-        } catch (SQLException e) {
-            LOGGER.log(Level.WARNING, "getStageStats query failed", e);
-        }
-        return results;
+            return results;
+        });
     }
 
     /**
@@ -1451,25 +1517,29 @@ public class MetricsStore {
                 + branchCondition("branch", branchPattern)
                 + " " + extraWhere
                 + scope.condition("job_name");
-        try (Connection conn = getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, fromMs);
-            ps.setLong(2, toMs);
-            int index = 3;
-            if (filtered) {
-                ps.setString(index++, jobPattern);
+        return read(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, fromMs);
+                ps.setLong(2, toMs);
+                int index = 3;
+                if (filtered) {
+                    ps.setString(index++, jobPattern);
+                }
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                scope.bind(ps, index);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getLong(1) : 0L;
+                }
+            } catch (SQLException e) {
+                if (!patternFailed(e)) {
+                    throw e;
+                }
+                LOGGER.log(Level.FINE, "Count query failed", e);
+                return 0L;
             }
-            if (branchPattern != null) {
-                ps.setString(index++, branchPattern);
-            }
-            scope.bind(ps, index);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) return rs.getLong(1);
-            }
-        } catch (SQLException e) {
-            LOGGER.log(Level.FINE, "Count query failed", e);
-        }
-        return 0;
+        });
     }
 
     /**
@@ -1489,6 +1559,16 @@ public class MetricsStore {
     private static String branchCondition(String column, String branchPattern) {
         if (branchPattern == null) return "";
         return " AND (" + column + " IS NULL OR " + column + " = '' OR " + column + " REGEXP ?)";
+    }
+
+    /**
+     * Whether a query failed on a pattern that does not compile, such as a branch pattern set
+     * without the form, which checks it. The database could be read, so such a query answers the
+     * rows it read before the pattern failed, and the database is not taken for unreadable.
+     */
+    private static boolean patternFailed(SQLException e) {
+        String message = e.getMessage();
+        return message != null && message.contains(PatternSyntaxException.class.getName());
     }
 
     /**
