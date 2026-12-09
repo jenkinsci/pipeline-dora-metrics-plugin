@@ -49,6 +49,7 @@ Lead time is worked out per job from that job's own changelogs. A deploy job tha
 - Charts of successful and failed builds by day, and of average build duration in seconds, minutes or hours, whichever suits the slowest day in view
 - A sparkline of each DORA metric, day by day, on its card
 - Date range picker (7d / 30d / 90d / 180d / 1y / custom dates up to today). The cards, charts, rankings, stage tables and the CSV link all follow it
+- Days are counted in the browser's time zone. When Jenkins does not know that zone, they are counted in Jenkins' zone and the page says so
 - Collapsible sections that also work from the keyboard
 - Job drill-down links (click any pipeline to see its per-job metrics)
 - CSV download from the dashboard, CSV or JSON from `/dora-api/export`
@@ -85,8 +86,16 @@ GET /dora-api/importStatus                     Counters for the running or last 
 ```
 
 Instead of `days`, the endpoints that take it also take `from=YYYY-MM-DD&to=YYYY-MM-DD` for a range of
-dates up to today, and `tz=Region/City` to count days in that time zone. A range given only in part, or a
-date that isn't one, gets a 400 with the reason in `error`.
+dates up to today, and `tz` to count days in a time zone, given as a region such as `Europe/Paris`, an offset
+such as `+05:30`, which is `%2B05:30` in a URL, or `UTC`. Every answer with a period gives the zone it used in
+`time_zone`, and the rankings give the rows per ranking in `limit`.
+
+A value that cannot be used gets a 400 with the reason in `error` and the parameter in `parameter`. That is a
+`days` or `limit` below 1 or not a whole number, a `from` after `to` or after today, a range given only in part,
+a date that isn't one, and a `tz` Java does not know. Abbreviations such as `IST` or `PST` are refused, because
+they can mean more than one zone. A value that is only too large is read as the largest allowed, and the answer
+says what was used. `days` and a range go up to 3650 days, and `limit` up to 100, or up to **Dashboard Top N** when
+that is higher. A `to` after today is read as today.
 
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
 format the rankings use, `avg_duration`, such as `12m 30s`. The text is null on a day without builds.
@@ -103,11 +112,12 @@ connected to Jenkins over MCP can read the same data through four read-only tool
 | `getDoraStageRankings` | `/dora-api/stages`, the slowest and most failing stages | `days` or `from` and `to`, `tz`, `limit` |
 | `getDoraTrends` | `/dora-api/trends`, every day of the period with its builds and DORA metrics | `job`, `days` or `from` and `to`, `tz` |
 
-The tools are built from the same code as the endpoints and read `from`, `to` and `tz` the same way. A few answers
-differ from the endpoints on purpose. `days` and `limit` are whole numbers, and a tool refuses anything else where an
-endpoint uses the default. `getDoraTrends` refuses a period of more than 366 days, so ask for a longer one in parts
-with `from` and `to`. It also refuses a job name that matches nothing, for every user, where `/dora-api/trends` gives
-an administrator a period without builds. Stage names longer than 200 characters are cut.
+The tools are built from the same code as the endpoints and read `days`, `limit`, `from`, `to` and `tz` the same
+way. A value an endpoint refuses with a 400 gets a tool error with the same text, and a `days` or `limit` that is not
+a whole number never reaches the tool. A few answers differ from the endpoints on purpose. `getDoraTrends` refuses a
+period of more than 366 days, so ask for a longer one in parts with `from` and `to`. It also refuses a job name
+that matches nothing, for every user, where `/dora-api/trends` gives an administrator a period without builds. Stage
+names longer than 200 characters are cut.
 
 A tool runs as the user the MCP client signs in as, usually with an API token, and gets that user's answer. Overall/Read
 is required, and a user without it is not shown the tools. Only the jobs that user can read are counted. A job that

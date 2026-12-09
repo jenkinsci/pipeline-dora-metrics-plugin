@@ -11,6 +11,7 @@ import io.jenkins.plugins.dorametrics.rankings.PipelineRanker;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
+import io.jenkins.plugins.dorametrics.util.BadParameterException;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONArray;
@@ -130,6 +131,7 @@ public class DoraApiAction implements RootAction {
         DoraCalculator calc = new DoraCalculator();
         JSONObject json = new JSONObject();
         json.put("period_days", days);
+        json.put("time_zone", period.zone.getId());
         json.put("deployment_frequency", metricToJson(calc.deploymentFrequency(fromMs, toMs, pattern)));
         json.put("lead_time", metricToJson(calc.leadTimeForChanges(fromMs, toMs, pattern)));
         json.put("mttr", metricToJson(calc.meanTimeToRestore(fromMs, toMs, pattern)));
@@ -147,7 +149,7 @@ public class DoraApiAction implements RootAction {
                                      @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
-        return new org.kohsuke.stapler.json.JsonHttpResponse(pipelinesJson(period, rankingLimit(limitParam)), 200);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(pipelinesJson(period, limit(limitParam)), 200);
     }
 
     static JSONObject pipelinesJson(Period period, int limit) {
@@ -158,6 +160,8 @@ public class DoraApiAction implements RootAction {
         Jenkins jenkins = Jenkins.get();
         JSONObject json = new JSONObject();
         json.put("period_days", period.days);
+        json.put("time_zone", period.zone.getId());
+        json.put("limit", limit);
         // Ranked in full and cut after filtering, so filtered rows do not take slots
         json.put("slowest", rankingsToJson(topVisible(ranker.slowestPipelines(fromMs, toMs, Integer.MAX_VALUE), jenkins, limit)));
         json.put("most_failing", rankingsToJson(topVisible(ranker.mostFailingPipelines(fromMs, toMs, Integer.MAX_VALUE), jenkins, limit)));
@@ -178,13 +182,15 @@ public class DoraApiAction implements RootAction {
                                  @QueryParameter(value = "tz") String tzParam) {
         Jenkins.get().checkPermission(Jenkins.READ);
         Period period = period(daysParam, fromParam, toParam, tzParam, DEFAULT_DAYS);
-        return new org.kohsuke.stapler.json.JsonHttpResponse(stagesJson(period, rankingLimit(limitParam)), 200);
+        return new org.kohsuke.stapler.json.JsonHttpResponse(stagesJson(period, limit(limitParam)), 200);
     }
 
     static JSONObject stagesJson(Period period, int limit) {
         PipelineRanker ranker = new PipelineRanker();
         JSONObject json = new JSONObject();
         json.put("period_days", period.days);
+        json.put("time_zone", period.zone.getId());
+        json.put("limit", limit);
         json.put("slowest", stagesToJson(ranker.slowestStages(period.fromMs, period.toMs, limit)));
         json.put("most_failing", stagesToJson(ranker.mostFailingStages(period.fromMs, period.toMs, limit)));
         return json;
@@ -268,6 +274,7 @@ public class DoraApiAction implements RootAction {
 
         JSONObject json = new JSONObject();
         json.put("period_days", period.days);
+        json.put("time_zone", period.zone.getId());
         json.put("job", jobName != null ? jobName : "all");
         json.put("trends", trendData);
         return json;
@@ -327,6 +334,7 @@ public class DoraApiAction implements RootAction {
 
         JSONObject json = new JSONObject();
         json.put("period_days", days);
+        json.put("time_zone", period.zone.getId());
         json.put("total_builds", builds.size());
         json.put("builds", arr);
 
@@ -336,20 +344,34 @@ public class DoraApiAction implements RootAction {
     private static Period period(String days, String from, String to, String tz, int defaultDays) {
         try {
             return parsePeriod(days, from, to, tz, defaultDays);
-        } catch (IllegalArgumentException e) {
-            // answered as JSON, like the rest of the API, and kept out of the log as an expected input error
-            throw new org.kohsuke.stapler.json.JsonHttpResponse(new JSONObject().element("error", e.getMessage()), 400);
+        } catch (BadParameterException e) {
+            throw badRequest(e);
         }
     }
 
-    /** The period a request asks for, ending now. A range given only in part is an IllegalArgumentException. */
+    private static int limit(String limitParam) {
+        try {
+            return rankingLimit(limitParam);
+        } catch (BadParameterException e) {
+            throw badRequest(e);
+        }
+    }
+
+    /** Answered as JSON, like the rest of the API, and kept out of the log as an expected input error. */
+    private static org.kohsuke.stapler.json.JsonHttpResponse badRequest(BadParameterException e) {
+        return new org.kohsuke.stapler.json.JsonHttpResponse(
+                new JSONObject().element("error", e.getMessage()).element("parameter", e.parameter), 400);
+    }
+
+    /** The period a request asks for, ending now. A value that cannot be used is a {@link BadParameterException}. */
     static Period parsePeriod(String days, String from, String to, String tz, int defaultDays) {
         return Period.of(days, from, to, tz, defaultDays, System.currentTimeMillis());
     }
 
     /**
      * How many rankings to return. The dashboard asks for its Top N setting, which may be set
-     * above the usual cap, and has to get as many rows as it rendered on first load.
+     * above the usual cap, and has to get as many rows as it rendered on first load. Below 1, or
+     * not a whole number, is a {@link BadParameterException}.
      */
     static int rankingLimit(String limitParam) {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();

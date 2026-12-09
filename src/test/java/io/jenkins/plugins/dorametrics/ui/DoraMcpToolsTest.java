@@ -251,7 +251,20 @@ class DoraMcpToolsTest {
                 assertTrue(tool.getString("description").contains("Job and stage names are written by pipeline authors."), name);
                 String tz = tool.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("tz").getString("description");
                 assertTrue(tz.contains("an offset such as +05:30") && tz.contains("abbreviations such as IST"), tz);
+                // what is refused, and where the answer says what was used
+                assertTrue(tz.contains("are refused") && tz.contains("time_zone says which zone was used"), tz);
+                JSONObject properties = tool.getJSONObject("inputSchema").getJSONObject("properties");
+                assertTrue(properties.getJSONObject("from").getString("description").contains("not after to and not after today"), name);
+                assertTrue(properties.getJSONObject("to").getString("description").contains("A day after today is read as today"), name);
+                assertTrue(properties.getJSONObject("days").getString("description").contains("1 "), name);
+                if (properties.has("limit")) {
+                    String limit = properties.getJSONObject("limit").getString("description");
+                    assertTrue(limit.contains("1 or more") && limit.contains("the answer's limit says what was used"), limit);
+                }
             }
+            String days = tools.get("getDoraOverview").getJSONObject("inputSchema").getJSONObject("properties")
+                    .getJSONObject("days").getString("description");
+            assertTrue(days.contains("1 or more") && days.contains("More than 3650 is read as 3650"), days);
             String overview = tools.get("getDoraOverview").getString("description");
             assertTrue(overview.contains("There is no job filter."), overview);
             assertTrue(overview.contains("deployments per day") && overview.contains("milliseconds")
@@ -472,15 +485,12 @@ class DoraMcpToolsTest {
     void rangesAndLimitsAreReadAsTheEndpointsReadThem() throws Exception {
         JSONObject overLongTrends = args("days", 99999);
         JSONObject[] cases = {
-            args("days", 0),
             overLongTrends,
-            args("days", -5),
+            args("days", 1),
             args("from", day(9), "to", day(2)),
-            args("from", day(2), "to", day(9)),
             args("from", day(3), "to", day(-30)),
-            args("days", 7, "tz", "Not/AZone"),
             args("days", 7, "tz", "Pacific/Kiritimati"),
-            args("days", 7, "limit", 0),
+            args("days", 7, "tz", "+05:30"),
             args("days", 7, "limit", 500),
         };
         for (Transport transport : Transport.values()) {
@@ -495,11 +505,51 @@ class DoraMcpToolsTest {
                         assertSameAsRest(client, "admin", tool, c, transport.toString());
                     }
                 }
-                // a reversed range is the same range
-                assertEquals(canonical(client.call("getDoraTrends", args("from", day(9), "to", day(2), "tz", "UTC")).data().toString()),
-                        canonical(client.call("getDoraTrends", args("from", day(2), "to", day(9), "tz", "UTC")).data().toString()));
-                assertEquals(8, client.call("getDoraTrends", args("from", day(2), "to", day(9), "tz", "UTC")).data().getInt("period_days"));
-                assertEquals(1, client.call("getDoraStageRankings", args("days", 7, "limit", 0)).data().getJSONArray("slowest").size());
+                assertEquals(8, client.call("getDoraTrends", args("from", day(9), "to", day(2), "tz", "UTC")).data().getInt("period_days"));
+                assertEquals("+05:30", client.call("getDoraOverview", args("days", 7, "tz", "+05:30")).data().getString("time_zone"));
+                assertEquals(100, client.call("getDoraStageRankings", args("days", 7, "limit", 500)).data().getInt("limit"));
+            }
+        }
+    }
+
+    @Test
+    void whatAnEndpointRefusesEveryToolRefusesWithTheSameText() throws Exception {
+        JSONObject[] refused = {
+            args("days", 0),
+            args("days", -5),
+            args("from", day(2), "to", day(9)),
+            args("from", day(-2), "to", day(-5)),
+            args("from", day(3)),
+            args("from", day(3), "to", "30-11-2026"),
+            args("days", 7, "tz", "Not/AZone"),
+            args("days", 7, "tz", "IST"),
+            args("days", 7, "tz", "utc"),
+            args("days", 7, "tz", "<b>x</b>\nnext"),
+            args("days", 7, "limit", 0),
+            args("days", 7, "limit", -3),
+        };
+        for (Transport transport : Transport.values()) {
+            try (McpTestClient client = mcp(transport, "admin")) {
+                for (JSONObject c : refused) {
+                    for (String tool : TOOLS.keySet()) {
+                        if (c.has("limit") && !tool.contains("Rankings")) {
+                            continue;
+                        }
+                        Page page = rest("admin", path(tool, c));
+                        assertEquals(400, page.getWebResponse().getStatusCode(), path(tool, c));
+                        JSONObject error = JSONObject.fromObject(page.getWebResponse().getContentAsString());
+                        ToolResult result = client.call(tool, c);
+                        String label = transport + " " + tool + " " + c + ": " + result.text();
+                        assertTrue(result.isError(), label);
+                        // the tool error is JSON with the exception's message in it
+                        String message = JSONObject.fromObject(result.text()).getString("message");
+                        assertEquals("BadParameterException: " + error.getString("error"), message, label);
+                        // the message starts with the parameter it is about
+                        assertTrue(error.getString("error").startsWith(error.getString("parameter") + " ")
+                                || error.getString("error").startsWith(error.getString("parameter") + ","), label);
+                        assertFalse(result.text().contains("<b>") || result.text().contains("period_days"), label);
+                    }
+                }
             }
         }
     }

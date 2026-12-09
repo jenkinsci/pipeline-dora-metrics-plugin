@@ -3,6 +3,7 @@ package io.jenkins.plugins.dorametrics.util;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DurationFormatterTest {
 
@@ -45,14 +46,28 @@ class DurationFormatterTest {
     void parseDaysDefaults() {
         assertEquals(30, DurationFormatter.parseDays(null, 30));
         assertEquals(30, DurationFormatter.parseDays("", 30));
-        assertEquals(30, DurationFormatter.parseDays("abc", 30));
     }
 
     @Test
-    void parseDaysClamped() {
-        assertEquals(1, DurationFormatter.parseDays("-5", 30));
-        assertEquals(1, DurationFormatter.parseDays("0", 30));
+    void parseDaysRefusesWhatIsNotAWholeNumberOfDaysFromOne() {
+        for (String bad : new String[] {"abc", "7d", "30.5", "-5", "0", "-0", "+0", " 7", "7 ", "+", "-99999999999"}) {
+            BadParameterException e = assertThrows(BadParameterException.class, () -> DurationFormatter.parseDays(bad, 30), bad);
+            assertEquals("days", e.parameter);
+            assertEquals("days is " + BadParameterException.shown(bad) + ". Give a whole number of days, 1 or more.", e.getMessage());
+        }
+    }
+
+    @Test
+    void parseDaysAboveTheCapIsTheCap() {
         assertEquals(3650, DurationFormatter.parseDays("99999", 30));
+        assertEquals(3650, DurationFormatter.parseDays("3651", 30));
+        assertEquals(3650, DurationFormatter.parseDays("2147483647", 30));
+        // too long for an int is only too large
+        assertEquals(3650, DurationFormatter.parseDays("99999999999999999999", 30));
+        // written as Integer.parseInt reads it
+        assertEquals(7, DurationFormatter.parseDays("007", 30));
+        assertEquals(7, DurationFormatter.parseDays("+7", 30));
+        assertEquals(1, DurationFormatter.parseDays("1", 30));
     }
 
     @Test
@@ -62,8 +77,14 @@ class DurationFormatterTest {
     }
 
     @Test
-    void parseLimitClamped() {
-        assertEquals(1, DurationFormatter.parseLimit("0", 10));
+    void parseLimitAboveTheCapIsTheCapAndBelowOneIsRefused() {
         assertEquals(100, DurationFormatter.parseLimit("999", 10));
+        assertEquals(250, DurationFormatter.parseLimit("999", 10, 250));
+        assertEquals(1, DurationFormatter.parseLimit("1", 10));
+        for (String bad : new String[] {"0", "-3", "all", "1.5"}) {
+            BadParameterException e = assertThrows(BadParameterException.class, () -> DurationFormatter.parseLimit(bad, 10), bad);
+            assertEquals("limit", e.parameter);
+            assertEquals("limit is " + bad + ". Give a whole number of rows, 1 or more.", e.getMessage());
+        }
     }
 }

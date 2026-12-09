@@ -111,8 +111,10 @@ class ApiRangeVisibilityTest {
     void aRangeGivenOnlyInPartIsABadRequest() throws Exception {
         Page partial = get("admin", "dora-api/overview?from=2026-03-01");
         assertEquals(400, partial.getWebResponse().getStatusCode());
-        assertEquals("from and to must both be dates, as YYYY-MM-DD",
-                JSONObject.fromObject(partial.getWebResponse().getContentAsString()).getString("error"));
+        JSONObject error = JSONObject.fromObject(partial.getWebResponse().getContentAsString());
+        // says which date is missing, then the sentence every date message ends with
+        assertEquals("to is missing. from and to must both be dates, as YYYY-MM-DD.", error.getString("error"));
+        assertEquals("to", error.getString("parameter"));
         assertEquals(400, get("admin", "dora-api/trends?from=2026-03-01&to=03/02/2026").getWebResponse().getStatusCode());
         assertEquals(400, get("admin", "dora-api/export?format=csv&from=%2B300000000-01-01&to=%2B300000000-01-02")
                 .getWebResponse().getStatusCode());
