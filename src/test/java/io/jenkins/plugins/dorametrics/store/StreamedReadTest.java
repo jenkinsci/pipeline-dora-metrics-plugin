@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -242,17 +243,25 @@ class StreamedReadTest {
                 read.add("#" + build.buildNumber);
             }
         };
-        assertThrows(SQLException.class, () -> store.streamAllBuilds(now - 10 * HOUR, now, JobScope.excluding(Set.of()), true, sink));
+        StoreUnavailableException e = assertThrows(StoreUnavailableException.class,
+                () -> store.streamAllBuilds(now - 10 * HOUR, now, JobScope.excluding(Set.of()), true, sink));
+        assertInstanceOf(SQLException.class, e.getCause());
         assertEquals(List.of("total 2", "#1"), read);
         read.clear();
-        assertThrows(SQLException.class, () -> store.streamBuildsFinishedBetween(now - 10 * HOUR, now, Set.of(), sink));
+        e = assertThrows(StoreUnavailableException.class,
+                () -> store.streamBuildsFinishedBetween(now - 10 * HOUR, now, Set.of(), sink));
+        assertInstanceOf(SQLException.class, e.getCause());
         assertEquals(List.of("total 2", "#1"), read);
 
         // a first page that cannot be read hands over nothing, not even the start
         store.streamPageSize = 2;
         read.clear();
-        assertThrows(SQLException.class, () -> store.streamAllBuilds(now - 10 * HOUR, now, JobScope.excluding(Set.of()), true, sink));
-        assertThrows(SQLException.class, () -> store.streamBuildsFinishedBetween(now - 10 * HOUR, now, Set.of(), sink));
+        e = assertThrows(StoreUnavailableException.class,
+                () -> store.streamAllBuilds(now - 10 * HOUR, now, JobScope.excluding(Set.of()), true, sink));
+        assertInstanceOf(SQLException.class, e.getCause());
+        e = assertThrows(StoreUnavailableException.class,
+                () -> store.streamBuildsFinishedBetween(now - 10 * HOUR, now, Set.of(), sink));
+        assertInstanceOf(SQLException.class, e.getCause());
         assertEquals(List.of(), read);
     }
 

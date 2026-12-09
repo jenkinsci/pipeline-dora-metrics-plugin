@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -110,7 +111,8 @@ class StoreRecoveryTest {
 
         Files.move(tmp.resolve("metrics.db"), tmp.resolve("metrics.db.moved"));
         assertEquals(-1, store.insertBuild("app", 2, 2000, 10, "SUCCESS", "SCM", "main"));
-        assertTrue(store.getBuilds("app", 0, Long.MAX_VALUE).isEmpty(), "a dashboard read while it is away");
+        assertThrows(StoreUnavailableException.class, () -> store.getBuilds("app", 0, Long.MAX_VALUE),
+                "a dashboard read while it is away says so, never no builds");
         assertFalse(Files.exists(tmp.resolve("metrics.db")), "starts no file at the path");
         assertTrue(Files.size(tmp.resolve("metrics.db-wal")) > 0, "and leaves the file's log alone");
 

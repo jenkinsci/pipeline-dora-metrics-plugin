@@ -8,7 +8,10 @@ import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraMetric;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedStage;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import jenkins.model.Jenkins;
+import org.kohsuke.stapler.Stapler;
+import org.kohsuke.stapler.StaplerRequest2;
 
 import java.util.List;
 import java.util.function.Supplier;
@@ -64,15 +67,51 @@ public class DoraDashboardAction implements RootAction {
 
     /**
      * The metric, or N/A when it cannot be worked out. The page still renders, and the reason
-     * goes to the log rather than nowhere.
+     * goes to the log rather than nowhere. Once the database could not be read for this request,
+     * every metric is N/A without reading again, and {@link #getStoreProblem()} says why.
      */
     public static DoraMetric orNotAvailable(String name, Supplier<DoraMetric> metric) {
+        if (storeFailedThisRequest()) {
+            return notAvailable(name);
+        }
         try {
             return metric.get();
+        } catch (StoreUnavailableException e) {
+            // the store has logged why
+            storeFailed();
+            return notAvailable(name);
         } catch (RuntimeException e) {
             LOGGER.log(Level.WARNING, "Could not work out " + name + " for the dashboard", e);
-            return new DoraMetric(name, "N/A", DoraCalculator.DoraBand.NONE, 0);
+            return notAvailable(name);
         }
+    }
+
+    private static DoraMetric notAvailable(String name) {
+        return new DoraMetric(name, "N/A", DoraCalculator.DoraBand.NONE, 0);
+    }
+
+    private static final String STORE_FAILED = DoraDashboardAction.class.getName() + ".storeFailed";
+
+    /** Whether a read of the database failed earlier in this request. */
+    static boolean storeFailedThisRequest() {
+        StaplerRequest2 req = Stapler.getCurrentRequest2();
+        return req != null && req.getAttribute(STORE_FAILED) != null;
+    }
+
+    static void storeFailed() {
+        StaplerRequest2 req = Stapler.getCurrentRequest2();
+        if (req != null) {
+            req.setAttribute(STORE_FAILED, Boolean.TRUE);
+        }
+    }
+
+    /**
+     * What the page says in place of its figures when the database could not be read for it, or
+     * null. The same for every user: it names no file and no SQLite error. index.jelly works out
+     * every figure before it asks.
+     */
+    public String getStoreProblem() {
+        return storeFailedThisRequest() ? StoreUnavailableException.MESSAGE : null;
     }
 
     public List<RankedPipeline> getSlowestPipelines() {
@@ -105,10 +144,19 @@ public class DoraDashboardAction implements RootAction {
         return orEmpty("Most Failing Stages", () -> new PipelineRanker().mostFailingStages(thirtyDaysAgo(), now(), getTopN()));
     }
 
-    /** The ranking, or an empty one when it cannot be worked out, with the reason in the log. */
+    /**
+     * The ranking, or an empty one when it cannot be worked out, with the reason in the log. When
+     * the database cannot be read, the page shows N/A in the table and {@link #getStoreProblem()}.
+     */
     private static <T> List<T> orEmpty(String name, Supplier<List<T>> ranking) {
+        if (storeFailedThisRequest()) {
+            return java.util.Collections.emptyList();
+        }
         try {
             return ranking.get();
+        } catch (StoreUnavailableException e) {
+            storeFailed();
+            return java.util.Collections.emptyList();
         } catch (RuntimeException e) {
             LOGGER.log(Level.WARNING, "Could not rank " + name + " for the dashboard", e);
             return java.util.Collections.emptyList();

@@ -28,7 +28,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
-import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashSet;
@@ -259,11 +258,11 @@ public class MetricsExporter {
     /**
      * Writes the snapshot of the builds that finished in the window as they are read, the same
      * text {@link #buildSnapshot} makes of them, and returns how many there were. Writes nothing
-     * when there were none. Throws when the read fails, so a window is never sent in part, nor
-     * taken for one without builds.
+     * when there were none. Throws {@link StoreUnavailableException} when the read fails, so a window
+     * is never sent in part, nor taken for one without builds.
      */
     static int writeSnapshot(MetricsStore store, long afterMs, long untilMs, Set<String> excludedJobs, Writer out)
-            throws SQLException, IOException {
+            throws IOException {
         long[] counts = {0, 0};
         store.streamBuildsFinishedBetween(afterMs, untilMs, excludedJobs, new MetricsStore.BuildSink() {
             @Override

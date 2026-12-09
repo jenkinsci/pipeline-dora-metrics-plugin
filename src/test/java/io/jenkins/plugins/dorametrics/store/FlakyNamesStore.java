@@ -10,7 +10,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * A store on a database file of its own whose job name reads can be made to fail for real.
  * While they fail, the JDBC driver is not registered for the read, so opening the connection
- * throws an SQLException inside the store's own read, as on a lost file handle.
+ * throws an SQLException inside the store's own read, as on a lost file handle, and the read
+ * throws {@link StoreUnavailableException}.
  */
 public final class FlakyNamesStore extends MetricsStore {
 
@@ -52,6 +53,9 @@ public final class FlakyNamesStore extends MetricsStore {
         List<String> names;
         try {
             names = super.getAllJobNames();
+        } catch (StoreUnavailableException e) {
+            failedNameReads.incrementAndGet();
+            throw e;
         } finally {
             try {
                 DriverManager.registerDriver(driver);
@@ -59,10 +63,6 @@ public final class FlakyNamesStore extends MetricsStore {
                 throw new IllegalStateException(e);
             }
         }
-        if (!names.isEmpty()) {
-            throw new IllegalStateException("the job name read was meant to fail but returned " + names);
-        }
-        failedNameReads.incrementAndGet();
-        return names;
+        throw new IllegalStateException("the job name read was meant to fail but returned " + names);
     }
 }

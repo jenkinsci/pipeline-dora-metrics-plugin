@@ -97,6 +97,11 @@ they can mean more than one zone. A value that is only too large is read as the 
 says what was used. `days` and a range go up to 3650 days, and `limit` up to 100, or up to **Dashboard Top N** when
 that is higher. A `to` after today is read as today.
 
+When the database cannot be read, `overview`, `pipelines`, `stages`, `trends` and `export` answer 503 with
+`{"error": "The DORA metrics database cannot be read right now. An administrator can see why under Manage Jenkins."}`,
+never zeros or an empty list. The answer is the same for every user and names no file and no SQLite error. Try again
+once the alert under Manage Jenkins is gone.
+
 A metric with nothing to measure has `value` and `band` `N/A` and a `raw_value` of null, never 0, since 0 is a real
 lead time, time to restore or failure rate. Deployment Frequency has nothing to measure when no build in the period
 ended in success, unstable or failure, so builds that were only aborted or not built leave it N/A too. Builds that all
@@ -107,8 +112,9 @@ Each day in `trends` gives its average build duration in milliseconds, `avg_dura
 format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds.
 
 `export` sends the builds as it reads them, so a long period starts arriving at once and takes little memory on
-the controller. If reading them fails partway, the export stops there and the controller logs a warning. A JSON
-export then ends without its closing brackets, so it does not parse. A CSV export ends after its last complete row.
+the controller. If reading fails before any build is sent, the export answers 503 as above. If it fails partway, the
+export stops there and the controller logs a warning. A JSON export then ends without its closing brackets, so it does
+not parse. A CSV export ends after its last complete row.
 
 **MCP tools**
 
@@ -127,7 +133,8 @@ way. A value an endpoint refuses with a 400 gets a tool error with the same text
 a whole number never reaches the tool. A few answers differ from the endpoints on purpose. `getDoraTrends` refuses a
 period of more than 366 days, so ask for a longer one in parts with `from` and `to`. It also refuses a job name
 that matches nothing, for every user, where `/dora-api/trends` gives an administrator a period without builds. Stage
-names longer than 200 characters are cut.
+names longer than 200 characters are cut. When the database cannot be read, every tool answers a tool error with the
+same text as the 503 above, never zeros.
 
 A tool runs as the user the MCP client signs in as, usually with an API token, and gets that user's answer. Overall/Read
 is required, and a user without it is not shown the tools. Only the jobs that user can read are counted. A job that
@@ -168,7 +175,9 @@ Back up or replace `metrics.db` only while Jenkins is stopped. While it runs, re
 
 **A build never waits long for it.** Each finished build is written on a background thread. A build waits up to 5 seconds for its own write, so on healthy storage the data is there when it finishes. Past that it finishes anyway and the write carries on behind it, and for the next minute builds do not wait for their writes at all, so slow storage costs one build the wait, not every build. The log says so at most once a minute. When 1000 builds are already waiting to be written, the next ones are skipped, the log says how many once the writer has caught up, and Import history adds them later. Both numbers are system properties, `io.jenkins.plugins.dorametrics.collectors.RecordingQueue.waitSeconds` and `io.jenkins.plugins.dorametrics.collectors.RecordingQueue.capacity`.
 
-**When the database fails.** If the database cannot be written, because the disk is full, the file or its folder is not writable, another program holds it locked or the file is damaged, builds still finish but are not recorded. Manage Jenkins then shows administrators a red alert with the path, the error, how many builds were not recorded and what to do, and the log has one warning with the details for the whole outage rather than one per build. The alert cannot be dismissed while the database fails. A database that could not be opened when Jenkins started is set up by the first write that works, without a restart. If `metrics.db` is moved, deleted or replaced while Jenkins runs, writes fail and the alert shows, rather than a new empty database taking its place, and a file moved back is used again with nothing lost. Once writes work again the alert turns yellow and keeps the count until Import history has run, which adds the builds Jenkins still keeps within the import window, or an administrator clears it. While the database fails, the automatic first import waits and Import history stops at the first build it cannot write. `/dora-api/importStatus` gives the state as `database`, with `readable`, `writable` and `builds_not_recorded`.
+**When the database fails.** If the database cannot be written, because the disk is full, the file or its folder is not writable, another program holds it locked or the file is damaged, builds still finish but are not recorded. Manage Jenkins then shows administrators a red alert with the path, the error, how many builds were not recorded and what to do, and the log has one warning with the details for the whole outage rather than one per build. The alert cannot be dismissed while the database fails. A database that could not be opened when Jenkins started is set up by the first write that works, without a restart. If `metrics.db` is moved, deleted or replaced while Jenkins runs, reads and writes fail and the alert shows, rather than a new empty database taking its place or the old file's log being read into the new one, and a file moved back is used again with nothing lost. Once writes work again the alert turns yellow and keeps the count until Import history has run, which adds the builds Jenkins still keeps within the import window, or an administrator clears it. While the database fails, the automatic first import waits and Import history stops at the first build it cannot write. `/dora-api/importStatus` gives the state as `database`, with `readable`, `writable` and `builds_not_recorded`. `readable` and `writable` are false from a failed read or write until one works again.
+
+If the database cannot be read, because the file is missing, damaged or not readable, nothing shows zeros in its place. The dashboard and the job tab say the metrics cannot be read and show N/A on every card and in every table, the REST API answers 503 and the MCP tools answer an error, the same for every user and without the path or the SQLite error. Manage Jenkins shows administrators the red alert, saying the database cannot be read, with the path and the error, and the log has one warning for the whole outage. The alert goes once a read works again, at the latest within the hour, when the plugin tries one itself. The scheduled cloud export skips its run and sends the same window on the next one.
 
 ### Build history import
 
@@ -303,6 +312,7 @@ io.jenkins.plugins.dorametrics/
 - The build history import endpoints require Jenkins ADMINISTER, and starting an import is POST only
 - The import status returns counters and the database state only, never job names
 - The database alert, with the database path and the SQLite error, is shown to administrators only, and clearing it is POST only and needs ADMINISTER
+- When the database cannot be read, the pages, the API and the MCP tools say only that, with no path, SQLite error or stack trace, for every user
 - Every figure, ranking and export covers only the jobs the user may read, from Jenkins' own job list, worked out on each request
 - Export credentials come from the Jenkins credentials store, encrypted at rest
 - SQL queries use parameterized statements (no SQL injection)

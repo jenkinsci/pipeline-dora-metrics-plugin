@@ -1,6 +1,7 @@
 package io.jenkins.plugins.dorametrics.ui;
 
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import io.jenkins.plugins.dorametrics.store.TestStores;
 import net.sf.json.JSONException;
 import net.sf.json.JSONObject;
@@ -28,6 +29,7 @@ import java.util.Locale;
 import java.util.logging.Level;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,7 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The export reads its builds three at a time here. One whose read fails on a later page stops
  * after the pages before it. Once the answer is under way it cannot become an error, so a JSON
  * export is left unclosed and does not parse, and a CSV export ends after its last complete row.
- * One that fails on its first page has sent nothing yet and answers as an empty period.
+ * One that fails on its first page has sent nothing yet and answers 503, as every other read of
+ * the API does, and never as an empty period.
  */
 @WithJenkins
 class ExportCutShortTest {
@@ -163,30 +166,33 @@ class ExportCutShortTest {
     }
 
     @Test
-    void anExportThatCannotReadItsFirstBuildIsAnEmptyPeriod() throws Exception {
-        assertEmptyPeriod(1);
+    void anExportThatCannotReadItsFirstBuildAnswers503() throws Exception {
+        assertUnavailable(1);
     }
 
     @Test
     void anExportThatCannotReadItsFirstPageSendsNoBuildOfIt() throws Exception {
-        assertEmptyPeriod(2);
+        assertUnavailable(2);
     }
 
-    private void assertEmptyPeriod(int unreadable) throws Exception {
+    private void assertUnavailable(int unreadable) throws Exception {
         store(unreadable);
-        // the message is the same whether the store or the export logs it
         LogRecorder logs = new LogRecorder().record(DoraApiAction.class, Level.WARNING)
                 .record(MetricsStore.class, Level.WARNING).capture(10);
-        Raw json = get("dora-api/export?days=1");
-        assertTrue(json.head().startsWith("HTTP/1.1 200"), json.head());
-        assertTrue(json.ended());
-        assertEquals("{\"period_days\":1,\"time_zone\":\"" + ZoneId.systemDefault().getId()
-                + "\",\"total_builds\":0,\"builds\":[]}", json.body());
-        Raw csv = get("dora-api/export?days=1&format=csv");
-        assertTrue(csv.ended());
-        assertEquals("job_name,build_number,timestamp,duration_ms,result,trigger_type,branch\n", csv.body());
-        assertEquals(200, javaClient("dora-api/export?days=1").statusCode());
-        assertTrue(logs.getMessages().contains("Failed to query all builds"), logs.getMessages().toString());
+        String unavailable = new JSONObject().element("error", StoreUnavailableException.MESSAGE).toString();
+        for (String format : new String[] {"", "&format=csv"}) {
+            Raw raw = get("dora-api/export?days=1" + format);
+            assertTrue(raw.head().startsWith("HTTP/1.1 503"), raw.head());
+            assertTrue(raw.head().toLowerCase(Locale.ROOT).contains("content-type: application/json"), raw.head());
+            assertFalse(raw.head().toLowerCase(Locale.ROOT).contains("content-disposition"), raw.head());
+            assertTrue(raw.ended());
+            assertEquals(unavailable, raw.body(), "no empty period and no SQLite text");
+            assertEquals(503, javaClient("dora-api/export?days=1" + format).statusCode());
+        }
+        // the store says why, once for the outage, and only in the log
+        assertTrue(logs.getMessages().stream().anyMatch(m -> m.startsWith("Pipeline DORA Metrics: cannot read the database at")),
+                logs.getMessages().toString());
+        assertFalse(logs.getMessages().contains("Failed to query all builds"), logs.getMessages().toString());
         logs.close();
     }
 }
