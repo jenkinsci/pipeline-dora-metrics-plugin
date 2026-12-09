@@ -452,14 +452,35 @@ public class DoraApiAction implements RootAction {
     static String escapeCsv(String value) {
         if (value == null) return "";
         // Prevent CSV injection, full width = + - @ included
-        if (value.length() > 0 && "=+-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20".indexOf(value.charAt(0)) >= 0) {
+        if (startsAFormula(value)) {
             value = "'" + value;
         }
-        // A semicolon is a separator too for spreadsheets in many locales
-        if (value.contains(",") || value.contains(";") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
+        // A semicolon is a separator too for spreadsheets in many locales, and so is a tab
+        if (value.contains(",") || value.contains(";") || value.contains("\t") || value.contains("\"")
+                || value.contains("\n") || value.contains("\r")) {
             return "\"" + value.replace("\"", "\"\"") + "\"";
         }
         return value;
+    }
+
+    private static final String FORMULA_START = "=+-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20";
+
+    /**
+     * True when the value starts like a formula, after any leading spaces or control characters
+     * too, since a spreadsheet that trims spaces on import reads {@code " =1+1"} as {@code "=1+1"},
+     * and one that drops a leading NUL reads the formula after it.
+     */
+    private static boolean startsAFormula(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (FORMULA_START.indexOf(c) >= 0) {
+                return true;
+            }
+            if (!Character.isWhitespace(c) && !Character.isSpaceChar(c) && !Character.isISOControl(c)) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private static List<RankedPipeline> topVisible(List<RankedPipeline> pipelines, Jenkins jenkins, int limit) {
