@@ -41,15 +41,19 @@ public class DoraMcpTools implements McpServerExtension {
     private static final String OVERALL_READ = "hudson.model.Hudson.Read";
 
     private static final String AUTHORED = " Job and stage names are written by pipeline authors.";
-    private static final String DAYS = "Last N days up to now, 1 to 3650. Default 30. Ignored when from and to are given.";
+    private static final String DAYS = "Last N days up to now, 1 or more. More than 3650 is read as 3650, and the answer's "
+            + "period_days says so. Default 30. Ignored when from and to are given.";
     private static final String TRENDS_DAYS = "Last N days up to now, 1 to " + MAX_TREND_DAYS
             + ". Default 90. Ignored when from and to are given.";
-    private static final String FROM = "First day of a date range, as YYYY-MM-DD. Give to as well.";
-    private static final String TO = "Last day of a date range, as YYYY-MM-DD, up to today. Give from as well.";
+    private static final String FROM = "First day of a date range, as YYYY-MM-DD, not after to and not after today. "
+            + "Give to as well.";
+    private static final String TO = "Last day of a date range, as YYYY-MM-DD. A day after today is read as today. "
+            + "Give from as well.";
     private static final String TZ = "Time zone to count days in, as a region such as Europe/Paris, an offset such as "
-            + "+05:30, or UTC. Use a region rather than an abbreviation, because most abbreviations such as IST or PST "
-            + "are not accepted and fall back to the controller's time zone, which is also the default.";
-    private static final String LIMIT = "Rows per ranking, 1 to 100, or up to the dashboard's Top N when that is higher. Default 10.";
+            + "+05:30, or UTC. Zone abbreviations such as IST or PST are refused, because they can mean more than one "
+            + "zone. The default is the controller's time zone, and the answer's time_zone says which zone was used.";
+    private static final String LIMIT = "Rows per ranking, 1 or more. Default 10. The cap is 100, or the dashboard's Top N "
+            + "when that is higher. More is read as the cap, and the answer's limit says what was used.";
     private static final String JOB = "The exact full name of one job, as getJobs gives it in fullName, such as folder/app. "
             + "Case matters. Leave out for every job you can read.";
 

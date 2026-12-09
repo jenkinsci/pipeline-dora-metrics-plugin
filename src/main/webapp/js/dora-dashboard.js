@@ -5,6 +5,8 @@ var requestSeq = 0;
 var viewerTz = (function() {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
 })();
+// The browser's zone once Jenkins has said it does not know it. Days are then counted in Jenkins' zone.
+var unknownTz = '';
 var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 function localDate(d) {
@@ -94,8 +96,13 @@ function topN() {
 
 function getJson(url) {
     return fetch(url, { credentials: 'same-origin' }).then(function(r) {
-        if (!r.ok) { throw new Error('HTTP ' + r.status + ' for ' + url); }
-        return r.json();
+        if (r.ok) { return r.json(); }
+        // a refused parameter comes back as JSON that names it
+        return r.json().catch(function() { return null; }).then(function(body) {
+            var e = new Error('HTTP ' + r.status + ' for ' + url + (body && body.error ? ': ' + body.error : ''));
+            e.parameter = body && body.parameter;
+            throw e;
+        });
     });
 }
 
@@ -114,10 +121,18 @@ function loadAll(initial) {
         if (el) el.classList.add('dora-loading');
         loads.push(getJson(base + path).then(function(data) {
             if (!current()) return;
+            if (unknownTz && data.time_zone) showZoneNote(data.time_zone);
             render(data);
             markPart(part, label, false);
         }).catch(function(e) {
             if (!current()) return;
+            if (e.parameter === 'tz' && viewerTz) {
+                // a browser can know a newer zone than Jenkins, so ask again in Jenkins' own zone
+                unknownTz = viewerTz;
+                viewerTz = '';
+                loadAll(initial);
+                return;
+            }
             console.log('Could not load the ' + label + ':', e);
             markPart(part, label, true);
         }).then(function() {
@@ -189,9 +204,17 @@ function updateKpiCard(slug, metric) {
     }
 }
 
+var rangeNote = '';
+var zoneNote = '';
 function setRangeNote(text) {
+    rangeNote = text;
     var note = document.getElementById('dora-range-note');
-    if (note) note.textContent = text;
+    if (note) note.textContent = [zoneNote, rangeNote].filter(Boolean).join(' ');
+}
+
+function showZoneNote(zone) {
+    zoneNote = 'Days are counted in the time zone of Jenkins, ' + zone + ', because it does not know yours, ' + unknownTz + '.';
+    setRangeNote(rangeNote);
 }
 
 // Days older than Data Retention keeps show nothing, so say so when the period reaches that far back.
