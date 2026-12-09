@@ -106,6 +106,10 @@ per calendar day of the range, so a day of 23 or 25 hours counts as one.
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
 format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds.
 
+`export` sends the builds as it reads them, so a long period starts arriving at once and takes little memory on
+the controller. If reading them fails partway, the export stops there and the controller logs a warning. A JSON
+export then ends without its closing brackets, so it does not parse. A CSV export ends after its last complete row.
+
 **MCP tools**
 
 With the [MCP Server plugin](https://plugins.jenkins.io/mcp-server/) installed, version 0.217 or later, AI agents
@@ -158,7 +162,7 @@ Author names an older release stored are cleared the first time the plugin opens
 | Large (200 jobs) | 1000 | ~180MB |
 | Enterprise (1000 jobs) | 5000 | ~900MB |
 
-**Keep the database on local disk.** SQLite's locking and syncing are not reliable on network filesystems such as NFS or EFS, and Manage Jenkins shows a warning when the database is on one. If `JENKINS_HOME` is on network storage, stop Jenkins, copy `pipeline-dora-metrics/metrics.db` to a persistent directory on local disk and start Jenkins with `-Dio.jenkins.plugins.dorametrics.store.MetricsStore.directory=/that/directory`, an absolute path. Moving the folder and linking it back works too. The directory has to survive restarts, so not a pod's `emptyDir`. A store that starts empty on a new machine can be refilled with Import history, for the builds Jenkins still has within the import window.
+**Keep the database on local disk.** SQLite's locking and syncing are not reliable on network filesystems such as NFS or EFS, and Manage Jenkins shows a warning when the database is on one. If `JENKINS_HOME` is on network storage, stop Jenkins, copy `pipeline-dora-metrics/metrics.db` to a persistent directory on local disk and start Jenkins with `-Dio.jenkins.plugins.dorametrics.store.MetricsStore.directory=/that/directory`, an absolute path. Moving the folder and linking it back works too. The directory has to survive restarts, so not a pod's `emptyDir`. It must be writable only by the user Jenkins runs as. A store that starts empty on a new machine can be refilled with Import history, for the builds Jenkins still has within the import window.
 
 Back up or replace `metrics.db` only while Jenkins is stopped. While it runs, recent writes can still be in `metrics.db-wal` next to it.
 
@@ -217,7 +221,7 @@ are skipped, so on an instance that has been collecting for a while the run find
 - **Dashboard Top N:** Rows in each ranking, pipelines and stages. Default: `10`.
 - **Show Deleted Pipelines in Rankings:** Off by default. When on, the four pipeline rankings also show administrators deleted pipelines, such as branches removed by branch indexing. Such a row has no link, because the job page is gone, and is marked deleted with a date and time in the viewer's time zone. That time is when the plugin set the history aside. It is usually when the job was deleted, but history left from before can also be set aside when a new job takes the name. A pipeline deleted twice shows as two rows. The job filters still apply, **Ignore Disabled Pipelines** does not hide these rows, and they take places in **Dashboard Top N**. Other users never see them. In `/dora-api/pipelines` such a row has `"deleted": true` and `"deleted_at"` in milliseconds, and its `job` name works in `/dora-api/trends?job=`.
 
-**Cloud Export:** When enabled, sends the builds finished since the last successful export, with their stages, to an S3-compatible bucket or an HTTP endpoint every **Export Interval (hours)**, default `24`. Credentials come from the Jenkins credentials store.
+**Cloud Export:** When enabled, sends the builds finished since the last successful export, with their stages, to an S3-compatible bucket or an HTTP endpoint every **Export Interval (hours)**, default `24`. Credentials come from the Jenkins credentials store. The snapshot is written to a temporary file next to the database and sent from there, so a long backlog takes little memory. If the builds cannot all be read, nothing is sent, and the same builds are tried again within the hour. A file left there by a controller stopped during an export is removed the next time the database is opened.
 
 **DORA Thresholds:** The Elite, High and Medium boundaries for each metric. Below Medium is Low.
 

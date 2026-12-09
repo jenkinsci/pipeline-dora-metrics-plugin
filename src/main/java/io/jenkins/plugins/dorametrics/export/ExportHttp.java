@@ -3,6 +3,8 @@ package io.jenkins.plugins.dorametrics.export;
 import hudson.ProxyConfiguration;
 import jenkins.util.SystemProperties;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -29,6 +31,20 @@ final class ExportHttp {
 
     static HttpRequest.Builder request(URI uri) {
         return ProxyConfiguration.newHttpRequestBuilder(uri).timeout(timeout());
+    }
+
+    /** Sends the snapshot as it reads it, with its length, as a file of that size would go. */
+    static HttpRequest.BodyPublisher body(ExportStorageConfig.Snapshot data) {
+        if (data.length() == 0) {
+            return HttpRequest.BodyPublishers.noBody();
+        }
+        return HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofInputStream(() -> {
+            try {
+                return data.open();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }), data.length());
     }
 
     private static Duration timeout() {

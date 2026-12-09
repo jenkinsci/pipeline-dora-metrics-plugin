@@ -17,6 +17,7 @@ import org.kohsuke.stapler.QueryParameter;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -67,6 +68,18 @@ public class S3ExportConfig extends ExportStorageConfig {
 
     @Override
     public void upload(String data, String fileName) throws IOException, InterruptedException {
+        byte[] payload = data.getBytes(StandardCharsets.UTF_8);
+        put(fileName, HttpRequest.BodyPublishers.ofByteArray(payload), sha256Hex(payload));
+    }
+
+    /** Sends the snapshot as it reads it, signed with its hash, read from the same snapshot beforehand. */
+    @Override
+    public void upload(Snapshot data, String fileName) throws IOException, InterruptedException {
+        put(fileName, ExportHttp.body(data), sha256Hex(data));
+    }
+
+    private void put(String fileName, HttpRequest.BodyPublisher body, String payloadHash)
+            throws IOException, InterruptedException {
         String accessKey = "";
         String secretKey = "";
 
@@ -86,15 +99,12 @@ public class S3ExportConfig extends ExportStorageConfig {
         }
 
         String base = endpointOrDefault(endpoint);
-        uploadS3(base, bucket, fileName, data, accessKey, secretKey, extractRegion(base));
+        uploadS3(base, bucket, fileName, body, payloadHash, accessKey, secretKey, extractRegion(base));
     }
 
     private void uploadS3(String endpoint, String bucket, String key,
-                           String data, String accessKey, String secretKey,
+                           HttpRequest.BodyPublisher body, String payloadHash, String accessKey, String secretKey,
                            String region) throws IOException, InterruptedException {
-        byte[] payload = data.getBytes(StandardCharsets.UTF_8);
-        String payloadHash = sha256Hex(payload);
-
         SimpleDateFormat dateFormat = new SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'");
         dateFormat.setTimeZone(TimeZone.getTimeZone("UTC"));
         String amzDate = dateFormat.format(new Date());
@@ -124,7 +134,7 @@ public class S3ExportConfig extends ExportStorageConfig {
                 + ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
 
         HttpRequest request = ExportHttp.request(URI.create(url))
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(payload))
+                .PUT(body)
                 .header("x-amz-date", amzDate)
                 .header("x-amz-content-sha256", payloadHash)
                 .header("Authorization", authorization)
@@ -214,6 +224,19 @@ public class S3ExportConfig extends ExportStorageConfig {
             return bytesToHex(digest.digest(data));
         } catch (Exception e) {
             throw new RuntimeException("SHA-256 failed", e);
+        }
+    }
+
+    private static String sha256Hex(Snapshot data) throws IOException {
+        try (InputStream in = data.open()) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192];
+            for (int n = in.read(buffer); n >= 0; n = in.read(buffer)) {
+                digest.update(buffer, 0, n);
+            }
+            return bytesToHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 failed", e);
         }
     }
 

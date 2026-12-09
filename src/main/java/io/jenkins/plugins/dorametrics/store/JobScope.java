@@ -11,7 +11,9 @@ import java.util.Set;
  * The recorded jobs a read covers. Either every job but some, which is how administrators and
  * the scheduled export read, or only the named ones, which is how everyone else reads. With a
  * list of names, a name the list does not hold is left out, so a job recorded, renamed or
- * deleted after the list was made shows less, never more.
+ * deleted after the list was made shows less, never more, in a single read. A read in pages
+ * matches each page against the names on its own, so a job renamed to one of them between two
+ * pages is matched too, and its sink asks again through {@link MetricsStore.BuildSink#jobsTaken}.
  */
 public final class JobScope {
 
