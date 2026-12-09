@@ -10,7 +10,7 @@ A Jenkins plugin that works out the four DORA metrics and other pipeline metrics
 - Deployment Frequency: successful builds of tracked jobs per day of the period, leaving out the days older than Data Retention
 - Lead Time for Changes: from the earliest commit since the job's previous successful build to the end of the next successful build
 - Mean Time to Restore: from the start of a job's first failed build to the end of the first newer build that passed. As on the job page, the newest finished build decides, so a failure that finishes after a newer build has passed does not count, and an older build that passes late does not end a newer failure. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted
-- Change Failure Rate: failed builds as a share of successful, unstable and failed ones. Aborted builds are left out
+- Change Failure Rate: failed builds as a share of successful, unstable and failed ones. Builds that were aborted or not built are left out
 - Each one rated Elite, High, Medium or Low against thresholds you can change
 
 Every successful build of a tracked job counts as a deployment. With the defaults that is every job on every branch, including CI and pull request builds, so point the job, folder and branch settings below at the jobs that deploy.
@@ -87,15 +87,15 @@ GET /dora-api/importStatus                     Counters for the running or last 
 
 Instead of `days`, the endpoints that take it also take `from=YYYY-MM-DD&to=YYYY-MM-DD` for a range of
 dates up to today, and `tz` to count days in a time zone, given as a region such as `Europe/Paris`, an offset
-such as `+05:30`, which is `%2B05:30` in a URL, or `UTC`. Every answer with a period gives the zone it used in
-`time_zone`, and the rankings give the rows per ranking in `limit`.
+such as `+05:30`, or `UTC`. In a URL the `+` is `%2B`, though a plain `+` works too. Every JSON answer with
+a period gives the zone it used in `time_zone`, and the rankings give the rows per ranking in `limit`.
 
 A value that cannot be used gets a 400 with the reason in `error` and the parameter in `parameter`. That is a
 `days` or `limit` below 1 or not a whole number, a `from` after `to` or after today, a range given only in part,
 a date that isn't one, and a `tz` Java does not know. Abbreviations such as `IST` or `PST` are refused, because
-they can mean more than one zone. A value that is only too large is read as the largest allowed, and the answer
-says what was used. `days` and a range go up to 3650 days, and `limit` up to 100, or up to **Dashboard Top N** when
-that is higher. A `to` after today is read as today.
+they can mean more than one zone. A value that is only too large is read as the largest allowed, and a JSON answer
+says what was used. A CSV export holds only its header and rows, so it cannot say. `days` and a range go up to 3650
+days, and `limit` up to 100, or up to **Dashboard Top N** when that is higher. A `to` after today is read as today.
 
 When the database cannot be read, `overview`, `pipelines`, `stages`, `trends` and `export` answer 503 with
 `{"error": "The DORA metrics database cannot be read right now. An administrator can see why under Manage Jenkins."}`,
@@ -111,10 +111,11 @@ per calendar day of the range, so a day of 23 or 25 hours counts as one.
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
 format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds.
 
-`export` sends the builds as it reads them, so a long period starts arriving at once and takes little memory on
-the controller. If reading fails before any build is sent, the export answers 503 as above. If it fails partway, the
-export stops there and the controller logs a warning. A JSON export then ends without its closing brackets, so it does
-not parse. A CSV export ends after its last complete row.
+`export` reads the builds 1000 at a time and sends each 1000 before it reads the next, so a long period takes little
+memory on the controller, and a slow download does not keep a read of the database open. Builds recorded after the
+export started are not in it. If reading the first 1000 fails, the export answers 503 as above. If a later read
+fails, the export stops after the builds already sent and the controller logs a warning. A JSON export then ends
+without its closing brackets, so it does not parse. A CSV export ends after its last complete row.
 
 **MCP tools**
 
@@ -171,13 +172,13 @@ Author names an older release stored are cleared the first time the plugin opens
 
 **Keep the database on local disk.** SQLite's locking and syncing are not reliable on network filesystems such as NFS or EFS, and Manage Jenkins shows a warning when the database is on one. If `JENKINS_HOME` is on network storage, stop Jenkins, copy `pipeline-dora-metrics/metrics.db` to a persistent directory on local disk and start Jenkins with `-Dio.jenkins.plugins.dorametrics.store.MetricsStore.directory=/that/directory`, an absolute path. Moving the folder and linking it back works too. The directory has to survive restarts, so not a pod's `emptyDir`. It must be writable only by the user Jenkins runs as. A store that starts empty on a new machine can be refilled with Import history, for the builds Jenkins still has within the import window.
 
-Back up or replace `metrics.db` only while Jenkins is stopped. While it runs, recent writes can still be in `metrics.db-wal` next to it.
+Back up or replace `metrics.db` only while Jenkins is stopped. While it runs, recent writes can still be in `metrics.db-wal` next to it. If that file is still there after Jenkins stops, copy it with the backup, and delete it and `metrics.db-shm` before you put a different `metrics.db` in place, because they belong to the old file.
 
 **A build never waits long for it.** Each finished build is written on a background thread. A build waits up to 5 seconds for its own write, so on healthy storage the data is there when it finishes. Past that it finishes anyway and the write carries on behind it, and for the next minute builds do not wait for their writes at all, so slow storage costs one build the wait, not every build. The log says so at most once a minute. When 1000 builds are already waiting to be written, the next ones are skipped, the log says how many once the writer has caught up, and Import history adds them later. Both numbers are system properties, `io.jenkins.plugins.dorametrics.collectors.RecordingQueue.waitSeconds` and `io.jenkins.plugins.dorametrics.collectors.RecordingQueue.capacity`.
 
-**When the database fails.** If the database cannot be written, because the disk is full, the file or its folder is not writable, another program holds it locked or the file is damaged, builds still finish but are not recorded. Manage Jenkins then shows administrators a red alert with the path, the error, how many builds were not recorded and what to do, and the log has one warning with the details for the whole outage rather than one per build. The alert cannot be dismissed while the database fails. A database that could not be opened when Jenkins started is set up by the first write that works, without a restart. If `metrics.db` is moved, deleted or replaced while Jenkins runs, reads and writes fail and the alert shows, rather than a new empty database taking its place or the old file's log being read into the new one, and a file moved back is used again with nothing lost. Once writes work again the alert turns yellow and keeps the count until Import history has run, which adds the builds Jenkins still keeps within the import window, or an administrator clears it. While the database fails, the automatic first import waits and Import history stops at the first build it cannot write. `/dora-api/importStatus` gives the state as `database`, with `readable`, `writable` and `builds_not_recorded`. `readable` and `writable` are false from a failed read or write until one works again.
+**When the database fails.** If the database cannot be written, because the disk is full, the file or its folder is not writable, another program holds it locked or the file is damaged, builds still finish but are not recorded. Manage Jenkins then shows administrators a red alert with the path, the error, how many builds were not recorded and what to do, and the log has one warning with the details for the whole outage rather than one per build. The alert cannot be dismissed while the database fails. A file or folder made read-only while Jenkins runs may only show at the next start, because the database the plugin already has open still takes writes. A database that could not be opened when Jenkins started is set up by the first write that works, without a restart. If `metrics.db` is moved or deleted while Jenkins runs, reads and writes fail and the alert shows, rather than a new empty database taking its place, and a file moved back is used again with nothing lost. A different file put in its place fails the same way while `metrics.db-wal` next to it is not empty, because that log belongs to the old file. Once that log is gone or empty, the file in its place is used. Once writes work again, the alert turns yellow if builds were missed and keeps their count until Import history has run, which adds the builds Jenkins still keeps within the import window, or an administrator clears it. While the database fails, the automatic first import waits, and Import history stops at the first read that fails or build it cannot write. `/dora-api/importStatus` gives the state as `database`, with `readable`, `writable` and `builds_not_recorded`. `readable` and `writable` are false from a failed read or write until one works again.
 
-If the database cannot be read, because the file is missing, damaged or not readable, nothing shows zeros in its place. The dashboard and the job tab say the metrics cannot be read and show N/A on every card and in every table, the REST API answers 503 and the MCP tools answer an error, the same for every user and without the path or the SQLite error. Manage Jenkins shows administrators the red alert, saying the database cannot be read, with the path and the error, and the log has one warning for the whole outage. The alert goes once a read works again, at the latest within the hour, when the plugin tries one itself. The scheduled cloud export skips its run and sends the same window on the next one.
+If the database cannot be read, because the file is missing, damaged or not readable, nothing shows zeros in its place. The dashboard and the job tab say the metrics cannot be read and show N/A on every card and in every table, the REST API answers 503 and the MCP tools answer an error, the same for every user and without the path or the SQLite error. Manage Jenkins shows administrators the red alert, saying the database cannot be read, with the path and the error, and the log has one warning for the whole outage. The alert goes once a read works again, at the latest within the hour, when the plugin tries one itself. The scheduled cloud export sends nothing and tries the same builds again within the hour.
 
 ### Build history import
 
@@ -212,7 +213,7 @@ Navigate to **Manage Jenkins > System** and scroll to the **Pipeline DORA Metric
 **Job Filtering:**
 - **Production Job Pattern:** Regex to match production jobs (e.g., `production/.*` or `.*-prod.*`). Default: `.*` (all jobs)
 - **Excluded Job Pattern:** Regex to exclude jobs (e.g., `.*-test.*|.*sandbox.*`)
-- **Ignore Disabled Pipelines:** Leave pipelines that are currently disabled in Jenkins out of DORA metrics, rankings and exports, including builds recorded while they were still active. Off by default. Their history is kept, so re-enabling a pipeline or unchecking the option brings its numbers back. A pipeline counts as disabled when Jenkins reports it as not buildable: disabled by hand, or a multibranch branch or pull request job kept after its branch was deleted.
+- **Ignore Disabled Pipelines:** Leave pipelines that are currently disabled in Jenkins out of DORA metrics, rankings and exports, including builds recorded while they were still active. Off by default. Their history is kept, so re-enabling a pipeline or unchecking the option brings its numbers back. A pipeline counts as disabled when Jenkins reports it as not buildable: disabled by hand, or a multibranch branch or pull request job kept after its branch was deleted. The pipeline's own DORA Metrics tab and `/dora-api/trends?job=` still show its numbers.
 - **Production Folders:** Comma-separated Jenkins folder paths (e.g., `production,deploy/prod`)
 - **Track All Branches:** On by default. Turn it off to count only builds on a production branch in the four DORA metrics.
 - **Production Branch Pattern:** Regex for the branches that count when **Track All Branches** is off. Default: `main|master`. Branch names are stored in full, `release/1.2` rather than `1.2`, with only the remote that `GIT_BRANCH` starts with, `refs/heads/` or `refs/remotes/<remote>/` removed, and the pattern has to match the whole name, so use `release/.*` rather than `release`.
@@ -230,7 +231,7 @@ are skipped, so on an instance that has been collecting for a while the run find
 **Data and dashboard:**
 - **Data Retention (days):** Builds older than this are deleted, checked every hour. Default: `365`. The database file keeps its size after a cleanup and reuses the space.
 - **Dashboard Top N:** Rows in each ranking, pipelines and stages. Default: `10`.
-- **Show Deleted Pipelines in Rankings:** Off by default. When on, the four pipeline rankings also show administrators deleted pipelines, such as branches removed by branch indexing. Such a row has no link, because the job page is gone, and is marked deleted with a date and time in the viewer's time zone. That time is when the plugin set the history aside. It is usually when the job was deleted, but history left from before can also be set aside when a new job takes the name. A pipeline deleted twice shows as two rows. The job filters still apply, **Ignore Disabled Pipelines** does not hide these rows, and they take places in **Dashboard Top N**. Other users never see them. In `/dora-api/pipelines` such a row has `"deleted": true` and `"deleted_at"` in milliseconds, and its `job` name works in `/dora-api/trends?job=`.
+- **Show Deleted Pipelines in Rankings:** Off by default. When on, the four pipeline rankings also show administrators deleted pipelines, such as branches removed by branch indexing. Such a row has no link, because the job page is gone, and is marked deleted with a date and time in the viewer's time zone. That time is when the plugin set the history aside. It is usually when the job was deleted, but history left from before can also be set aside when a new job takes the name. A pipeline deleted twice shows as two rows. The job filters still apply, **Ignore Disabled Pipelines** does not hide these rows, and they take places in **Dashboard Top N**. Other users never see them. In `/dora-api/pipelines` such a row has `"deleted": true` and `"deleted_at"` in milliseconds, and its `job` name works in `/dora-api/trends?job=`. This option only decides the pipeline rankings. Whether it is on or off, an administrator's DORA figures, trends, stage rankings and exports count the history of deleted pipelines that the job filters track. Other users never get that history.
 
 **Cloud Export:** When enabled, sends the builds finished since the last successful export, with their stages, to an S3-compatible bucket or an HTTP endpoint every **Export Interval (hours)**, default `24`. Credentials come from the Jenkins credentials store. The snapshot is written to a temporary file next to the database and sent from there, so a long backlog takes little memory. If the builds cannot all be read, nothing is sent, and the same builds are tried again within the hour. A file left there by a controller stopped during an export is removed the next time the database is opened.
 
@@ -313,7 +314,7 @@ io.jenkins.plugins.dorametrics/
 - The import status returns counters and the database state only, never job names
 - The database alert, with the database path and the SQLite error, is shown to administrators only, and clearing it is POST only and needs ADMINISTER
 - When the database cannot be read, the pages, the API and the MCP tools say only that, with no path, SQLite error or stack trace, for every user
-- Every figure, ranking and export covers only the jobs the user may read, from Jenkins' own job list, worked out on each request
+- Every figure, ranking and export covers only the jobs the user may read, from Jenkins' own job list, worked out on each request. Administrators also get the kept history of deleted pipelines, as **Show Deleted Pipelines in Rankings** describes
 - Export credentials come from the Jenkins credentials store, encrypted at rest
 - SQL queries use parameterized statements (no SQL injection)
 - CSV export protects against CSV injection attacks
