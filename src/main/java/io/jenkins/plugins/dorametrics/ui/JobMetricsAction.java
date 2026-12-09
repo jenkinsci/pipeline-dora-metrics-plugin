@@ -55,7 +55,8 @@ public class JobMetricsAction implements Action {
      * disabled and left out of the global metrics.
      */
     private DoraCalculator perJobCalculator() {
-        return new DoraCalculator(MetricsStore.getInstance(), DoraGlobalConfiguration.get(), java.util.Collections.emptySet());
+        return new DoraCalculator(MetricsStore.getInstance(), DoraGlobalConfiguration.get(), java.util.Collections.emptySet())
+                .forJob(job.getFullName());
     }
 
     private String jobPattern() {

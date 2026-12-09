@@ -394,6 +394,8 @@ public class MetricsStore {
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_builds_job_time ON builds(job_name, timestamp)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_stages_build ON stages(build_id)");
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_commits_build ON commits(build_id)");
+            // a build's earliest commit from the index alone, for leadTimes
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_commits_build_time ON commits(build_id, timestamp)");
         }
     }
 
@@ -929,46 +931,110 @@ public class MetricsStore {
 
     /** As above, over the jobs in scope. */
     public List<long[]> leadTimes(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
+        return leadTimes(null, fromMs, toMs, jobPattern, scope, branchPattern);
+    }
+
+    /**
+     * As above, for the job of exactly this name, which reads only that job's builds. The
+     * pattern and the scope still apply, so they have to let that job through.
+     */
+    public List<long[]> leadTimesOfJob(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
+                                       String branchPattern) {
+        return leadTimes(jobName, fromMs, toMs, jobPattern, scope, branchPattern);
+    }
+
+    private List<long[]> leadTimes(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
+                                   String branchPattern) {
         List<long[]> rows = new ArrayList<>();
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
-        String sql = "WITH ordered AS ("
-                + " SELECT id, job_name, timestamp, duration_ms, result,"
-                // how many successes this job had before this build: the same for a success and
-                // every build since the success before it
-                + " COALESCE(SUM(CASE WHEN result = 'SUCCESS' THEN 1 ELSE 0 END) OVER ("
-                + " PARTITION BY job_name ORDER BY timestamp, id"
-                + " ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS deployment"
-                + " FROM builds WHERE 1 = 1" + branchCondition("branch", branchPattern) + "),"
-                + " first_commits AS ("
-                + " SELECT o.job_name, o.deployment, MIN(c.timestamp) AS first_commit"
-                + " FROM ordered o INNER JOIN commits c ON c.build_id = o.id"
-                + " WHERE c.timestamp > 0 GROUP BY o.job_name, o.deployment)"
-                + " SELECT d.timestamp, (d.timestamp + d.duration_ms) - f.first_commit FROM ordered d"
-                + " INNER JOIN first_commits f ON f.job_name = d.job_name AND f.deployment = d.deployment"
-                + " WHERE d.result = 'SUCCESS' AND d.timestamp BETWEEN ? AND ?"
-                + (filtered ? " AND d.job_name REGEXP ?" : "")
-                + scope.condition("d.job_name");
+        String sql = leadTimesSql(jobName != null, filtered, scope, branchPattern);
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             int index = 1;
-            if (branchPattern != null) {
-                ps.setString(index++, branchPattern);
+            if (jobName != null) {
+                ps.setString(index++, jobName);
             }
             ps.setLong(index++, fromMs);
             ps.setLong(index++, toMs);
+            if (branchPattern != null) {
+                ps.setString(index++, branchPattern);
+            }
             if (filtered) {
                 ps.setString(index++, jobPattern);
             }
-            scope.bind(ps, index);
+            index = scope.bind(ps, index);
+            ps.setLong(index++, fromMs);
+            if (branchPattern != null) {
+                ps.setString(index++, branchPattern);
+            }
+            ps.setLong(index++, toMs);
+            if (branchPattern != null) {
+                ps.setString(index, branchPattern);
+            }
             try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    rows.add(new long[] {rs.getLong(1), rs.getLong(2)});
-                }
+                foldLeadTimes(rs, fromMs, toMs, rows);
             }
         } catch (SQLException e) {
             LOGGER.log(Level.FINE, "lead time query failed", e);
         }
         return rows;
+    }
+
+    /**
+     * The builds lead time needs, and no others: the jobs with a success in the window, and of
+     * each, every build from its last success before the window to the end of the window, with
+     * that build's own earliest commit, in the order the builds ran. The success before a
+     * deployment in the window is never earlier than that last success, so every build a
+     * deployment counts is read. Each step searches an index, so the cost follows the period
+     * rather than the size of the store. The unary plus keeps SQLite off idx_builds_result.
+     */
+    static String leadTimesSql(boolean byName, boolean filtered, JobScope scope, String branchPattern) {
+        return "WITH jobs AS (SELECT DISTINCT job_name FROM builds WHERE "
+                + (byName ? "job_name = ? AND " : "")
+                + "timestamp BETWEEN ? AND ? AND +result = 'SUCCESS'"
+                + branchCondition("branch", branchPattern)
+                + (filtered ? " AND job_name REGEXP ?" : "")
+                + scope.condition("job_name") + "),"
+                + " starts AS (SELECT j.job_name, COALESCE((SELECT s.timestamp FROM builds s"
+                + " WHERE s.job_name = j.job_name AND s.timestamp < ? AND +s.result = 'SUCCESS'"
+                + branchCondition("s.branch", branchPattern)
+                + " ORDER BY s.timestamp DESC LIMIT 1), " + Long.MIN_VALUE + ") AS since FROM jobs j)"
+                + " SELECT b.job_name, b.timestamp, b.duration_ms, b.result,"
+                + " (SELECT MIN(c.timestamp) FROM commits c WHERE c.build_id = b.id AND c.timestamp > 0)"
+                + " FROM starts st INNER JOIN builds b ON b.job_name = st.job_name"
+                + " AND b.timestamp >= st.since AND b.timestamp <= ?"
+                + branchCondition("b.branch", branchPattern)
+                + " ORDER BY b.job_name, b.timestamp, b.id";
+    }
+
+    /**
+     * Walks each job's builds in order, keeping the earliest commit since its last success, and
+     * adds a lead time for every success in the window that has one. A success ends the
+     * deployment, so the builds after it start the next.
+     */
+    private static void foldLeadTimes(ResultSet rs, long fromMs, long toMs, List<long[]> rows) throws SQLException {
+        String job = null;
+        long earliestCommit = 0;
+        boolean anyCommit = false;
+        while (rs.next()) {
+            String name = rs.getString(1);
+            if (!name.equals(job)) {
+                job = name;
+                anyCommit = false;
+            }
+            long start = rs.getLong(2);
+            long commit = rs.getLong(5);
+            if (!rs.wasNull() && (!anyCommit || commit < earliestCommit)) {
+                earliestCommit = commit;
+                anyCommit = true;
+            }
+            if ("SUCCESS".equals(rs.getString(4))) {
+                if (anyCommit && start >= fromMs && start <= toMs) {
+                    rows.add(new long[] {start, start + rs.getLong(3) - earliestCommit});
+                }
+                anyCommit = false;
+            }
+        }
     }
 
     public List<JobStats> getJobStats(long fromMs, long toMs, int limit, String orderBy) {

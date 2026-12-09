@@ -56,6 +56,49 @@ class LargeHistoryTest {
     }
 
     @Test
+    void theCommitIndexIsAddedToAStoreFromAnOlderReleaseWhichKeepsWorking() throws Exception {
+        MetricsStore store = new MetricsStore(url());
+        assertTrue(commitIndexes().contains("idx_commits_build_time"), "a new store");
+        long day = 86_400_000L;
+        long now = 400 * day;
+        try {
+            store.recordBuild("app", 1, now - 3 * day, 60_000, "FAILURE", "SCM", "main", List.of(),
+                    List.of(new MetricsStore.CommitRow("c1", null, now - 5 * day)));
+            store.recordBuild("app", 2, now - 2 * day, 60_000, "SUCCESS", "SCM", "main", List.of(),
+                    List.of(new MetricsStore.CommitRow("c2", null, now - 4 * day)));
+        } finally {
+            store.close();
+        }
+        // a store as older releases left it
+        try (Connection c = DriverManager.getConnection(url()); Statement s = c.createStatement()) {
+            s.execute("DROP INDEX IF EXISTS idx_commits_build_time");
+        }
+        assertFalse(commitIndexes().contains("idx_commits_build_time"));
+
+        store = new MetricsStore(url());
+        try {
+            assertTrue(commitIndexes().contains("idx_commits_build_time"), "an existing store opened again");
+            assertEquals(List.of("ok"), column("PRAGMA integrity_check"));
+            assertEquals(2 * day + 60_000 + day, store.avgLeadTimeMs(now - 30 * day, now, ".*"), 0.0);
+            assertEquals(LeadTimeStores.key(LeadTimeStores.leadTimes72(url(), now - 30 * day, now, ".*",
+                            JobScope.excluding(java.util.Set.of()), null)),
+                    LeadTimeStores.key(store.leadTimes(now - 30 * day, now, ".*", java.util.Set.of(), null)),
+                    "release 72's own query on the store with the index");
+            store.recordBuild("app", 3, now - day, 60_000, "SUCCESS", "SCM", "main", List.of(),
+                    List.of(new MetricsStore.CommitRow("c3", null, now - day - 1)));
+            assertEquals(List.of("ok"), column("PRAGMA integrity_check"));
+            assertEquals(List.of("1"), column("SELECT COUNT(*) FROM commits INDEXED BY idx_commits_build_time"
+                    + " WHERE build_id = (SELECT id FROM builds WHERE build_number = 3) AND timestamp > 0"));
+        } finally {
+            store.close();
+        }
+    }
+
+    private List<String> commitIndexes() throws Exception {
+        return column("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'commits'");
+    }
+
+    @Test
     void detachTakesTheJobAndEverythingBelowItAndNothingElse() throws Exception {
         MetricsStore store = new MetricsStore(url());
         try {
