@@ -280,6 +280,10 @@ class DoraMcpToolsTest {
                     && stages.contains("only stages that failed"), stages);
             JSONObject trends = tools.get("getDoraTrends");
             assertTrue(trends.getString("description").contains("more than 366 days is refused"), trends.toString());
+            // nothing to measure is null, not 0
+            assertTrue(overview.contains("no build in the period ended in success, unstable or failure, has value and band "
+                    + "N/A and raw_value null"), overview);
+            assertTrue(trends.getString("description").contains("avg_duration_ms on a day without builds"), trends.toString());
             String job = trends.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("job").getString("description");
             assertTrue(job.contains("as getJobs gives it in fullName") && job.contains("Case matters."), job);
         }
@@ -590,6 +594,19 @@ class DoraMcpToolsTest {
                 }
                 assertTrue(result.text().contains("\"lead_time_ms\":null"), result.text());
                 assertSameAsRest(client, "admin", "getDoraTrends", quiet, transport.toString());
+                for (int i = 0; i < points.size(); i++) {
+                    assertTrue(points.getJSONObject(i).get("avg_duration_ms") instanceof net.sf.json.JSONNull, transport.toString());
+                }
+                // the overview of the same days has nothing to rate, so every raw_value is null
+                ToolResult overview = client.call("getDoraOverview", quiet);
+                assertFalse(overview.isError(), overview.text());
+                for (String metric : new String[] {"deployment_frequency", "lead_time", "mttr", "change_failure_rate"}) {
+                    JSONObject m = overview.data().getJSONObject(metric);
+                    assertEquals("N/A", m.getString("value"), transport + " " + metric);
+                    assertTrue(m.get("raw_value") instanceof net.sf.json.JSONNull, transport + " " + metric + " " + m);
+                }
+                assertTrue(overview.text().contains("\"raw_value\":null"), overview.text());
+                assertSameAsRest(client, "admin", "getDoraOverview", quiet, transport.toString());
             }
         }
     }

@@ -97,8 +97,14 @@ they can mean more than one zone. A value that is only too large is read as the 
 says what was used. `days` and a range go up to 3650 days, and `limit` up to 100, or up to **Dashboard Top N** when
 that is higher. A `to` after today is read as today.
 
+A metric with nothing to measure has `value` and `band` `N/A` and a `raw_value` of null, never 0, since 0 is a real
+lead time, time to restore or failure rate. Deployment Frequency has nothing to measure when no build in the period
+ended in success, unstable or failure, so builds that were only aborted or not built leave it N/A too. Builds that all
+failed still rate it Low. The dashboard cards and the job tab show it the same way. Over a `from` and `to` range it is
+per calendar day of the range, so a day of 23 or 25 hours counts as one.
+
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
-format the rankings use, `avg_duration`, such as `12m 30s`. The text is null on a day without builds.
+format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds.
 
 **MCP tools**
 

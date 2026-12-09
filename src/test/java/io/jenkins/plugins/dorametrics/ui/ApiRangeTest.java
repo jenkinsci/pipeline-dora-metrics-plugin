@@ -106,8 +106,9 @@ class ApiRangeTest {
         assertEquals(1_175_999.5, days.getJSONObject(0).getDouble("avg_duration_ms"), 0.001);
         assertEquals("19m 35s", days.getJSONObject(0).getString("avg_duration"));
         assertEquals(0, days.getJSONObject(1).getInt("total_builds"));
-        assertEquals(0, days.getJSONObject(1).getDouble("avg_duration_ms"), "still zero ms on a day without builds");
-        assertInstanceOf(net.sf.json.JSONNull.class, days.getJSONObject(1).get("avg_duration"), "but no text");
+        // no builds is no duration, not a duration of zero, in both forms
+        assertInstanceOf(net.sf.json.JSONNull.class, days.getJSONObject(1).get("avg_duration_ms"));
+        assertInstanceOf(net.sf.json.JSONNull.class, days.getJSONObject(1).get("avg_duration"));
         assertEquals("16m 12s", days.getJSONObject(2).getString("avg_duration"));
         assertEquals("45s", days.getJSONObject(3).getString("avg_duration"));
         assertEquals("2.5h", days.getJSONObject(4).getString("avg_duration"));

@@ -6,6 +6,7 @@ import io.jenkins.plugins.dorametrics.store.JobScope;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
+import io.jenkins.plugins.dorametrics.util.Period;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -76,20 +77,38 @@ public class DoraCalculator {
     /**
      * Deployment Frequency: successful deploys per day of the period, leaving out the days older
      * than Data Retention. No builds are left from those days, which is not the same as no deployments.
+     * A period with no build that ended in success, unstable or failure has nothing to rate, and is N/A.
      */
     public DoraMetric deploymentFrequency(long fromMs, long toMs, String jobPattern) {
+        return deploymentFrequency(fromMs, toMs, jobPattern, (toMs - fromMs) / (double) 86400_000);
+    }
+
+    /**
+     * As above, per calendar day of the period, so a range of whole days is divided by exactly its
+     * days, a day of 23 or 25 hours included.
+     */
+    public DoraMetric deploymentFrequency(Period period, String jobPattern) {
+        return deploymentFrequency(period.fromMs, period.toMs, jobPattern, period.days);
+    }
+
+    private DoraMetric deploymentFrequency(long fromMs, long toMs, String jobPattern, double days) {
         if (config != null) {
             // moved by whole days, rounded up, so it starts inside retention and the same period
             // keeps the same length; a minute of slack keeps days=N at exactly the days kept
             long pastRetention = System.currentTimeMillis() - config.getRetentionDays() * 86400_000L
                     - 60_000 - fromMs;
             if (pastRetention > 0) {
-                fromMs += (pastRetention + 86400_000 - 1) / 86400_000 * 86400_000;
+                long daysCut = (pastRetention + 86400_000 - 1) / 86400_000;
+                fromMs += daysCut * 86400_000;
+                days -= daysCut;
             }
         }
         long successCount = store.countSuccessfulBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
-        double days = Math.max(1, (toMs - fromMs) / (double) 86400_000);
-        double frequency = successCount / days;
+        if (successCount == 0 && store.countDeployments(fromMs, toMs, jobPattern, scope, branchPattern()) == 0) {
+            // no build ended in success, unstable or failure, so nothing to rate, as for the change failure rate
+            return new DoraMetric("Deployment Frequency", "N/A", DoraBand.NONE, 0);
+        }
+        double frequency = successCount / Math.max(1, days);
 
         double elite = config != null ? config.getDfEliteThreshold() : 1.0;
         double high = config != null ? config.getDfHighThreshold() : 0.142;

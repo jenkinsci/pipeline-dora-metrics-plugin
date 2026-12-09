@@ -220,7 +220,11 @@ class DoraCalculatorTest {
         assertEquals("1.5/day", calc.deploymentFrequency(now - 30 * day, now, ".*").displayValue);
         // a period within retention is not touched, and one wholly past it has no deployments
         assertEquals(2.0, calc.deploymentFrequency(now - 10 * day, now, ".*").rawValue, 0.11);
-        assertEquals(0.0, calc.deploymentFrequency(now - 90 * day, now - 40 * day, ".*").rawValue);
+        DoraCalculator.DoraMetric past = calc.deploymentFrequency(now - 90 * day, now - 40 * day, ".*");
+        assertEquals(0.0, past.rawValue);
+        // and nothing to rate, rather than a Low
+        assertEquals(DoraCalculator.DoraBand.NONE, past.band);
+        assertEquals("N/A", past.displayValue);
     }
 
     @Test
@@ -244,5 +248,8 @@ class DoraCalculatorTest {
         // from six days ago to the end of two days ago, five deployments in five days
         Period past = Period.of(null, today.minusDays(29).toString(), today.minusDays(2).toString(), noon.getId(), 30, now);
         assertEquals(1.0, calc.deploymentFrequency(past.fromMs, past.toMs, ".*").rawValue, 1e-6);
+        // divided by the calendar days of the range, so exactly
+        assertEquals(1.0, calc.deploymentFrequency(toToday, ".*").rawValue, 0.0);
+        assertEquals(1.0, calc.deploymentFrequency(past, ".*").rawValue, 0.0);
     }
 }
