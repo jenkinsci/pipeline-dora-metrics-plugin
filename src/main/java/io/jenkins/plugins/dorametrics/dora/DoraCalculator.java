@@ -107,7 +107,7 @@ public class DoraCalculator {
      * Lead Time for Changes: avg time from commit to deploy.
      */
     public DoraMetric leadTimeForChanges(long fromMs, long toMs, String jobPattern) {
-        double avgMs = store.avgLeadTimeMs(fromMs, toMs, jobPattern, scope, branchPattern());
+        double avgMs = leadTimes(fromMs, toMs, jobPattern).stream().mapToLong(row -> row[1]).average().orElse(0);
 
         if (avgMs <= 0) {
             return new DoraMetric("Lead Time for Changes", "N/A", DoraBand.NONE, 0);
@@ -124,6 +124,13 @@ public class DoraCalculator {
 
         return new DoraMetric("Lead Time for Changes",
                 DurationFormatter.format((long) avgMs), band, avgMs);
+    }
+
+    /** The lead times in the window, read by job name when this calculator is for one job. */
+    private List<long[]> leadTimes(long fromMs, long toMs, String jobPattern) {
+        return onlyJob != null
+                ? store.leadTimesOfJob(onlyJob, fromMs, toMs, jobPattern, scope, branchPattern())
+                : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern());
     }
 
     /**
@@ -253,8 +260,8 @@ public class DoraCalculator {
     }
 
     /**
-     * Narrows this calculator's daily figures to one job, read by its name. The job pattern
-     * passed alongside still has to match only that job.
+     * Narrows this calculator's figures that read builds one by one, and its lead time, to one
+     * job, read by its name. The job pattern passed alongside still has to match only that job.
      */
     public DoraCalculator forJob(String jobName) {
         this.onlyJob = jobName;
@@ -307,7 +314,7 @@ public class DoraCalculator {
             if (b.isFailure()) day.failures++;
             if (b.isSuccess() || b.isFailure() || "UNSTABLE".equals(b.result)) day.deploymentAttempts++;
         }
-        for (long[] lead : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern())) {
+        for (long[] lead : leadTimes(fromMs, toMs, jobPattern)) {
             Day day = days.get(Instant.ofEpochMilli(lead[0]).atZone(zone).toLocalDate());
             if (day == null) continue;
             day.leadTimeTotal += lead[1];
