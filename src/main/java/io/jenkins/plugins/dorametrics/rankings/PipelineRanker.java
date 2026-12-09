@@ -3,6 +3,7 @@ package io.jenkins.plugins.dorametrics.rankings;
 import io.jenkins.plugins.dorametrics.JobFilter;
 import io.jenkins.plugins.dorametrics.JobVisibility;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
+import io.jenkins.plugins.dorametrics.store.JobScope;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
@@ -25,8 +26,8 @@ import java.util.stream.Collectors;
 public class PipelineRanker {
 
     private final MetricsStore store;
-    // Jobs left out of every ranking, resolved once per ranker.
-    private final Set<String> excludedJobs;
+    // The jobs every ranking covers, resolved once per ranker.
+    private final JobScope scope;
 
     public PipelineRanker() {
         this(MetricsStore.getInstance());
@@ -34,17 +35,21 @@ public class PipelineRanker {
 
     /** Constructor for testing. */
     public PipelineRanker(MetricsStore store) {
-        this(store, JobVisibility.excludedForCurrentUser(DoraGlobalConfiguration.get(), store));
+        this(store, JobVisibility.scopeForCurrentUser(DoraGlobalConfiguration.get(), store));
     }
 
     /** Constructor with an explicit set of jobs to leave out. */
     public PipelineRanker(MetricsStore store, Set<String> excludedJobs) {
+        this(store, JobScope.excluding(excludedJobs));
+    }
+
+    private PipelineRanker(MetricsStore store, JobScope scope) {
         this.store = store;
-        this.excludedJobs = excludedJobs;
+        this.scope = scope;
     }
 
     public List<RankedPipeline> slowestPipelines(long fromMs, long toMs, int limit) {
-        List<MetricsStore.JobStats> stats = store.getJobStats(fromMs, toMs, limit, "avg_dur DESC", excludedJobs);
+        List<MetricsStore.JobStats> stats = store.getJobStats(fromMs, toMs, limit, "avg_dur DESC", scope);
         List<RankedPipeline> ranked = new ArrayList<>();
         for (MetricsStore.JobStats s : stats) {
             ranked.add(new RankedPipeline(s.jobName, s.avgDurationMs,
@@ -54,7 +59,7 @@ public class PipelineRanker {
     }
 
     public List<RankedPipeline> mostFailingPipelines(long fromMs, long toMs, int limit) {
-        List<MetricsStore.JobStats> stats = store.getJobStats(fromMs, toMs, limit, "failure_rate DESC", excludedJobs);
+        List<MetricsStore.JobStats> stats = store.getJobStats(fromMs, toMs, limit, "failure_rate DESC", scope);
         List<RankedPipeline> ranked = new ArrayList<>();
         for (MetricsStore.JobStats s : stats) {
             if (s.failureCount == 0) continue; // never failed
@@ -120,7 +125,7 @@ public class PipelineRanker {
     }
 
     public List<RankedStage> slowestStages(long fromMs, long toMs, int limit) {
-        List<MetricsStore.StageStats> stats = store.getStageStats(fromMs, toMs, limit, "avg_dur DESC", excludedJobs);
+        List<MetricsStore.StageStats> stats = store.getStageStats(fromMs, toMs, limit, "avg_dur DESC", scope);
         List<RankedStage> ranked = new ArrayList<>();
         for (MetricsStore.StageStats s : stats) {
             ranked.add(new RankedStage(s.stageName, s.avgDurationMs,
@@ -130,7 +135,7 @@ public class PipelineRanker {
     }
 
     public List<RankedStage> mostFailingStages(long fromMs, long toMs, int limit) {
-        List<MetricsStore.StageStats> stats = store.getStageStats(fromMs, toMs, limit, "failure_rate DESC", excludedJobs);
+        List<MetricsStore.StageStats> stats = store.getStageStats(fromMs, toMs, limit, "failure_rate DESC", scope);
         List<RankedStage> ranked = new ArrayList<>();
         for (MetricsStore.StageStats s : stats) {
             if (s.failureCount == 0) continue; // never failed
@@ -151,7 +156,7 @@ public class PipelineRanker {
      * passes, so only runs that finished with a result count.
      */
     private Map<String, List<BuildRecord>> groupByJob(long fromMs, long toMs) {
-        return store.getAllBuilds(fromMs, toMs, excludedJobs).stream()
+        return store.getAllBuilds(fromMs, toMs, scope).stream()
                 .filter(PipelineRanker::finishedWithAResult)
                 .collect(Collectors.groupingBy(b -> b.jobName));
     }

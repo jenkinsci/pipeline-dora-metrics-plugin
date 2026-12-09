@@ -237,7 +237,7 @@ public class DoraApiAction implements RootAction {
         List<BuildRecord> builds = singleJob
                 ? store.getBuilds(jobName, period.fromMs, period.toMs)
                 : store.getAllBuilds(period.fromMs, period.toMs,
-                        JobVisibility.excludedForCurrentUser(DoraGlobalConfiguration.get(), store));
+                        JobVisibility.scopeForCurrentUser(DoraGlobalConfiguration.get(), store));
         Map<LocalDate, List<BuildRecord>> byDate = builds.stream()
                 .collect(Collectors.groupingBy(b -> Instant.ofEpochMilli(b.timestamp).atZone(period.zone).toLocalDate()));
 
@@ -287,7 +287,7 @@ public class DoraApiAction implements RootAction {
 
         MetricsStore store = MetricsStore.getInstance();
         List<BuildRecord> builds = store.getAllBuilds(fromMs, toMs,
-                JobVisibility.excludedForCurrentUser(DoraGlobalConfiguration.get(), store));
+                JobVisibility.scopeForCurrentUser(DoraGlobalConfiguration.get(), store));
 
         if ("csv".equalsIgnoreCase(format)) {
             StringBuilder csv = new StringBuilder();
@@ -395,7 +395,7 @@ public class DoraApiAction implements RootAction {
     /** A ranking row links to the job, so the job has to exist and be readable. */
     static boolean isVisibleItem(Jenkins jenkins, String jobName) {
         try {
-            return JobVisibility.isRecordedJob(jenkins.getItemByFullName(jobName), jobName);
+            return JobVisibility.isReadableJob(jenkins.getItemByFullName(jobName), jobName);
         } catch (org.springframework.security.access.AccessDeniedException e) {
             return false;
         }
@@ -415,7 +415,7 @@ public class DoraApiAction implements RootAction {
 
     /**
      * Every tracked job. The job settings, folders included, are already applied through
-     * the excluded set every calculator is built with, so filtering again by the production
+     * the jobs every calculator is built to cover, so filtering again by the production
      * pattern alone would drop the jobs that only a production folder brings in.
      */
     private static String getPattern() {
