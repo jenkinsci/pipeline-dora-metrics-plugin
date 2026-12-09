@@ -132,7 +132,7 @@ public class DoraApiAction implements RootAction {
         JSONObject json = new JSONObject();
         json.put("period_days", days);
         json.put("time_zone", period.zone.getId());
-        json.put("deployment_frequency", metricToJson(calc.deploymentFrequency(fromMs, toMs, pattern)));
+        json.put("deployment_frequency", metricToJson(calc.deploymentFrequency(period, pattern)));
         json.put("lead_time", metricToJson(calc.leadTimeForChanges(fromMs, toMs, pattern)));
         json.put("mttr", metricToJson(calc.meanTimeToRestore(fromMs, toMs, pattern)));
         json.put("change_failure_rate", metricToJson(calc.changeFailureRate(fromMs, toMs, pattern)));
@@ -261,10 +261,11 @@ public class DoraApiAction implements RootAction {
             point.put("total_builds", dateBuilds.size());
             point.put("successful", dateBuilds.stream().filter(BuildRecord::isSuccess).count());
             point.put("failed", dateBuilds.stream().filter(BuildRecord::isFailure).count());
-            double avgMs = dateBuilds.stream().mapToLong(b -> b.durationMs).average().orElse(0);
-            point.put("avg_duration_ms", avgMs);
+            // a day without builds has no duration, not a duration of zero
+            Double avgMs = dateBuilds.isEmpty() ? null : dateBuilds.stream().mapToLong(b -> b.durationMs).average().orElse(0);
+            point.put("avg_duration_ms", orNull(avgMs));
             // as text in the rankings' format, for the chart tooltip
-            point.put("avg_duration", orNull(dateBuilds.isEmpty() ? null : DurationFormatter.format((long) avgMs)));
+            point.put("avg_duration", orNull(avgMs == null ? null : DurationFormatter.format(avgMs.longValue())));
             point.put("deployments", day.deployments());
             point.put("change_failure_rate", orNull(day.changeFailureRate()));
             point.put("lead_time_ms", orNull(day.leadTimeMs()));
@@ -450,7 +451,8 @@ public class DoraApiAction implements RootAction {
         j.put("value", m.displayValue);
         j.put("band", m.band.label);
         j.put("color", m.band.color);
-        j.put("raw_value", m.rawValue);
+        // nothing to measure is null, because 0 is a real value for three of the four
+        j.put("raw_value", orNull(m.band == DoraCalculator.DoraBand.NONE ? null : m.rawValue));
         return j;
     }
 

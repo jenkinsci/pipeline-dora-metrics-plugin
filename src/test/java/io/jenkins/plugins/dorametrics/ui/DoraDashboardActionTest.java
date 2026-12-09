@@ -212,6 +212,11 @@ class DoraDashboardActionTest {
                 + "|Average build duration by day over the selected period, 1 minute 23 seconds over all 1 build",
                 js(page, "renderStub([{ date: '2026-03-10', total_builds: 1, avg_duration_ms: 83795, avg_duration: '1m 23s' },"
                         + " { date: '2026-03-11', total_builds: 0, avg_duration_ms: 0, avg_duration: null }], { dataIndex: 0 })"));
+        // a day without builds whose duration is null draws the same
+        assertEquals("Avg Duration|Seconds|83.795,|Avg Duration: 1m 23s"
+                + "|Average build duration by day over the selected period, 1 minute 23 seconds over all 1 build",
+                js(page, "renderStub([{ date: '2026-03-10', total_builds: 1, avg_duration_ms: 83795, avg_duration: '1m 23s' },"
+                        + " { date: '2026-03-11', total_builds: 0, avg_duration_ms: null, avg_duration: null }], { dataIndex: 0 })"));
         // an older server sends no text, and a mean of 59999.5 ms is cut to 59 s as the rankings cut it
         assertEquals("Avg Duration|Seconds|59.9995|Avg Duration: 59.9995 s"
                 + "|Average build duration by day over the selected period, 59 seconds over all 2 builds",

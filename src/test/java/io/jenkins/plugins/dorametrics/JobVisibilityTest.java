@@ -124,7 +124,9 @@ class JobVisibilityTest {
         assertEquals(6, totalBuilds(get("admin", "dora-api/trends")));
 
         JSONObject bob = JSONObject.fromObject(get("bob", "dora-api/overview"));
-        assertEquals(0.0, bob.getJSONObject("deployment_frequency").getDouble("raw_value"), 0.0001);
+        // bob may read no job, so he has nothing to rate rather than a Low
+        assertEquals("N/A", bob.getJSONObject("deployment_frequency").getString("value"));
+        assertTrue(bob.getJSONObject("deployment_frequency").get("raw_value") instanceof net.sf.json.JSONNull);
         assertEquals("N/A", bob.getJSONObject("change_failure_rate").getString("value"));
 
         // alice's job never failed, the failure belongs to the secret job

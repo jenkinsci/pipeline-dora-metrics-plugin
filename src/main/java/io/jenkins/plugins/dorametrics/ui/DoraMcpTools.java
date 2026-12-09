@@ -62,7 +62,9 @@ public class DoraMcpTools implements McpServerExtension {
                     + "lead time for changes, mean time to restore and change failure rate. Each has its value as "
                     + "text, its band and a raw_value, in deployments per day for the frequency, in milliseconds "
                     + "for the two times and in percent from 0 to 100 for the failure rate. The frequency is per day "
-                    + "of the period, leaving out the days older than Data Retention. There is no job filter. "
+                    + "of the period, leaving out the days older than Data Retention. A metric with nothing to "
+                    + "measure, such as the frequency when no build in the period ended in success, unstable or "
+                    + "failure, has value and band N/A and raw_value null. There is no job filter. "
                     + "For one job, use getDoraTrends. Same JSON as GET /dora-api/overview." + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA overview", readOnlyHint = true,
@@ -129,7 +131,8 @@ public class DoraMcpTools implements McpServerExtension {
             description = "One point for every day of a period, with the builds, successes, failures, average "
                     + "duration and the four DORA metrics of that day. Times are in milliseconds and "
                     + "change_failure_rate is a percent from 0 to 100. A metric with nothing to measure that day "
-                    + "is null. Covers every job you can read, or the one job given. A period of more than "
+                    + "is null, and so is avg_duration_ms on a day without builds. Covers every job you can read, "
+                    + "or the one job given. A period of more than "
                     + MAX_TREND_DAYS + " days is refused, so split a longer one into ranges with from and to. "
                     + "Same JSON as GET /dora-api/trends." + AUTHORED,
             permissions = OVERALL_READ,
