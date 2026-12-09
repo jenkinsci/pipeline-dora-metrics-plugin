@@ -43,8 +43,16 @@ class LeftoverSnapshotsTest {
     @TempDir
     Path dir;
 
+    /** The temporary directory of this test alone, so files that tests in other JVMs make there never meet its own. */
+    @TempDir
+    Path tmpdir;
+
+    private String sharedTmpdir;
+
     @BeforeEach
     void setUp(JenkinsRule rule) {
+        sharedTmpdir = System.getProperty("java.io.tmpdir");
+        System.setProperty("java.io.tmpdir", tmpdir.toString());
         System.setProperty(MetricsStore.DIRECTORY_PROPERTY, dir.toString());
         MetricsStore.setInstance(null);
     }
@@ -53,6 +61,7 @@ class LeftoverSnapshotsTest {
     void tearDown() {
         MetricsStore.setInstance(null);
         System.clearProperty(MetricsStore.DIRECTORY_PROPERTY);
+        System.setProperty("java.io.tmpdir", sharedTmpdir);
     }
 
     /** A file named as an export names its snapshot, part written. */

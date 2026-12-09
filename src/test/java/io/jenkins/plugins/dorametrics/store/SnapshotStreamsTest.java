@@ -8,6 +8,7 @@ import io.jenkins.plugins.dorametrics.export.ExportStorageConfig;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -52,8 +53,17 @@ class SnapshotStreamsTest {
     @TempDir
     Path dir;
 
+    /** The temporary directory of this test alone, so exports in other test JVMs never show in its checks. */
+    @TempDir
+    Path tmpdir;
+
+    private String sharedTmpdir;
+
     @BeforeEach
     void setUp(JenkinsRule rule) {
+        // a store opened without a file writes its snapshot to java.io.tmpdir, read on every export
+        sharedTmpdir = System.getProperty("java.io.tmpdir");
+        System.setProperty("java.io.tmpdir", tmpdir.toString());
         j = rule;
         config = DoraGlobalConfiguration.get();
         storage = new Recording();
@@ -61,6 +71,11 @@ class SnapshotStreamsTest {
         config.setExportEnabled(true);
         config.setExportIntervalHours(24);
         now = System.currentTimeMillis();
+    }
+
+    @AfterEach
+    void tearDown() {
+        System.setProperty("java.io.tmpdir", sharedTmpdir);
     }
 
     /** A storage type of another plugin, which knows only the upload of a snapshot as text. */

@@ -148,6 +148,22 @@
         </dependency>
     </dependencies>
 
+    <build>
+        <plugins>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- No test uses an inbound agent. Stopping Jenkins wakes the agent listener by connecting
+                             to the wildcard address, which on some hosts blocks until the TCP connect timeout. -->
+                        <jenkins.model.Jenkins.slaveAgentPort>-1</jenkins.model.Jenkins.slaveAgentPort>
+                        <jenkins.model.Jenkins.slaveAgentPortEnforce>true</jenkins.model.Jenkins.slaveAgentPortEnforce>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
     <repositories>
         <repository>
             <id>repo.jenkins-ci.org</id>
