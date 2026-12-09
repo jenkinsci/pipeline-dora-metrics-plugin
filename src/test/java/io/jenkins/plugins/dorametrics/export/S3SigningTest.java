@@ -13,6 +13,8 @@ import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -20,6 +22,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -38,6 +41,8 @@ class S3SigningTest {
     private HttpServer server;
     private final AtomicReference<String> verdict = new AtomicReference<>();
     private final AtomicReference<String> path = new AtomicReference<>();
+    private final AtomicReference<byte[]> received = new AtomicReference<>();
+    private final AtomicReference<String> length = new AtomicReference<>();
 
     @BeforeEach
     void setUp(JenkinsRule rule) throws Exception {
@@ -57,6 +62,8 @@ class S3SigningTest {
     private void handle(HttpExchange ex) throws java.io.IOException {
         byte[] body = ex.getRequestBody().readAllBytes();
         path.set(ex.getRequestURI().getRawPath());
+        received.set(body);
+        length.set(ex.getRequestHeaders().getFirst("Content-Length"));
         String result;
         try {
             result = check(ex, body);
@@ -124,6 +131,27 @@ class S3SigningTest {
         s3(local()).upload("{\"builds\":[]}", "dora-metrics/2026-09-28/snapshot.json");
         assertEquals("ok", verdict.get());
         assertEquals("/dora-snapshots/dora-metrics/2026-09-28/snapshot.json", path.get());
+    }
+
+    @Test
+    void aSnapshotIsSignedAndSentAsItIs() throws Exception {
+        byte[] bytes = "{\"builds\": [\"é😀\"]}\n".repeat(20_000).getBytes(StandardCharsets.UTF_8);
+        s3(local()).upload(new ExportStorageConfig.Snapshot() {
+            @Override
+            public long length() {
+                return bytes.length;
+            }
+
+            @Override
+            public InputStream open() {
+                return new ByteArrayInputStream(bytes);
+            }
+        }, "dora-metrics/2026-09-28/snapshot.json");
+        assertEquals("ok", verdict.get());
+        assertEquals("/dora-snapshots/dora-metrics/2026-09-28/snapshot.json", path.get());
+        assertArrayEquals(bytes, received.get());
+        // S3 refuses a PUT without a length
+        assertEquals(String.valueOf(bytes.length), length.get());
     }
 
     @Test

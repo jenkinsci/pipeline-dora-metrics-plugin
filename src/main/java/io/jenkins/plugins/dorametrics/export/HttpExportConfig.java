@@ -54,10 +54,20 @@ public class HttpExportConfig extends ExportStorageConfig {
 
     @Override
     public void upload(String data, String fileName) throws IOException, InterruptedException {
+        post(HttpRequest.BodyPublishers.ofString(data));
+    }
+
+    /** Sends the snapshot as it reads it. */
+    @Override
+    public void upload(Snapshot data, String fileName) throws IOException, InterruptedException {
+        post(ExportHttp.body(data));
+    }
+
+    private void post(HttpRequest.BodyPublisher body) throws IOException, InterruptedException {
         String authHeader = resolveAuth();
 
         HttpRequest.Builder builder = ExportHttp.request(URI.create(url))
-                .POST(HttpRequest.BodyPublishers.ofString(data))
+                .POST(body)
                 .header("Content-Type", "application/json");
 
         if (authHeader != null && !authHeader.isEmpty()) {

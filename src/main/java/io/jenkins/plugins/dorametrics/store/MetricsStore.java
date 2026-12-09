@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -58,6 +59,8 @@ public class MetricsStore {
     private Connection writeConnection;
     /** How long a write waits for another write in this process, as busy_timeout does for other processes. */
     long writeLockTimeoutMs = 5000;
+    /** How many builds each read of a streamed read takes, which bounds its memory and how long one read lasts. */
+    int streamPageSize = 1000;
 
     private MetricsStore() {
         File dbDir = databaseDirectory();
@@ -67,6 +70,10 @@ public class MetricsStore {
         }
         this.dbFile = new File(dbDir, "metrics.db");
         this.dbUrl = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+        // a controller stopped during a cloud export leaves the export's file here
+        if (dbDir.isDirectory()) {
+            MetricsExporter.removeLeftovers(dbDir.toPath());
+        }
         this.networkFileSystem = networkFileSystemType(dbDir.toPath());
         if (networkFileSystem != null) {
             LOGGER.warning("Pipeline DORA Metrics: the database at " + dbFile + " is on a network filesystem ("
@@ -637,8 +644,7 @@ public class MetricsStore {
     /** All builds in the window of the jobs in scope. */
     public List<BuildRecord> getAllBuilds(long fromTimestamp, long toTimestamp, JobScope scope) {
         List<BuildRecord> records = new ArrayList<>();
-        String sql = "SELECT * FROM builds WHERE timestamp BETWEEN ? AND ?"
-                + scope.condition("job_name") + " ORDER BY timestamp";
+        String sql = "SELECT * FROM builds" + startedBetween(scope) + " ORDER BY timestamp";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, fromTimestamp);
@@ -653,6 +659,161 @@ public class MetricsStore {
             LOGGER.log(Level.WARNING, "Failed to query all builds", e);
         }
         return records;
+    }
+
+    private static String startedBetween(JobScope scope) {
+        return " WHERE timestamp BETWEEN ? AND ?" + scope.condition("job_name");
+    }
+
+    /** Takes the builds of a streamed read one at a time, as they are read, so none are kept. */
+    public interface BuildSink {
+        /** Called once, before the first build, with how many builds follow, or -1 when not counted. */
+        void start(long total) throws IOException;
+
+        /** One build, with its stages in recorded order when the read includes them. */
+        void build(BuildRecord build, List<StageRecord> stages) throws IOException;
+
+        /**
+         * Which jobs to take the builds of from a page, asked once for every page when it has been
+         * read and before any of its builds is handed over. Each page is a read of its own, so a
+         * job can be renamed or deleted between two pages. A build left out is not handed over,
+         * and the next page is read as if it had been. Every job is taken unless the sink says
+         * otherwise.
+         */
+        default Predicate<String> jobsTaken() {
+            return job -> true;
+        }
+    }
+
+    /**
+     * The builds {@link #getAllBuilds(long, long, JobScope)} returns, in the same order, handed to
+     * {@code sink} as they are read rather than kept, in pages as {@link #streamPages} reads them.
+     * When {@code counted}, {@code start} gets their number. Unlike getAllBuilds this throws when
+     * a read fails, so a caller never takes part of a period for all of it.
+     */
+    public void streamAllBuilds(long fromTimestamp, long toTimestamp, JobScope scope, boolean counted,
+                                BuildSink sink) throws SQLException, IOException {
+        streamPages(startedBetween(scope), fromTimestamp, toTimestamp, scope, counted, false, sink);
+    }
+
+    /** The builds of one read of {@link #streamPages}, each with its stages when asked for. */
+    private static final class Page {
+        final long lastId;
+        final long total;
+        final List<BuildRecord> builds = new ArrayList<>();
+        final List<List<StageRecord>> stages = new ArrayList<>();
+
+        Page(long lastId, long total) {
+            this.lastId = lastId;
+            this.total = total;
+        }
+    }
+
+    /**
+     * Hands {@code sink} the builds {@code where} selects with {@code lower} and {@code upper},
+     * ordered by start time and then id, in pages of {@link #streamPageSize}. Each page is a read
+     * of its own that has ended before its builds are handed over, so however slowly the sink
+     * takes them no read transaction stays open, and SQLite can still reset its write-ahead log.
+     * The first page is read before {@code start} is called, in one transaction with the highest
+     * build id there is then and, when {@code counted}, the count. Every later page stops at that
+     * id, so a build recorded meanwhile is not in the read. A read that fails throws, after
+     * {@code sink} got the pages before it.
+     */
+    private void streamPages(String where, long lower, long upper, JobScope scope, boolean counted,
+                             boolean withStages, BuildSink sink) throws SQLException, IOException {
+        Page page = readPage(where, lower, upper, scope, counted, withStages, null, null);
+        sink.start(page.total);
+        while (true) {
+            Predicate<String> taken = sink.jobsTaken();
+            for (int i = 0; i < page.builds.size(); i++) {
+                BuildRecord build = page.builds.get(i);
+                if (taken.test(build.jobName)) {
+                    sink.build(build, withStages ? page.stages.get(i) : Collections.emptyList());
+                }
+            }
+            if (page.builds.size() < streamPageSize) {
+                return;
+            }
+            page = readPage(where, lower, upper, scope, false, withStages, page,
+                    page.builds.get(page.builds.size() - 1));
+        }
+    }
+
+    /** One page of {@link #streamPages}: the first when {@code previous} is null, else the one after {@code after}. */
+    private Page readPage(String where, long lower, long upper, JobScope scope, boolean counted, boolean withStages,
+                          Page previous, BuildRecord after) throws SQLException {
+        String builds = "SELECT * FROM builds" + where + " AND id <= ?"
+                + (after == null ? "" : " AND timestamp >= ? AND (timestamp > ? OR id > ?)")
+                + " ORDER BY timestamp, id LIMIT ?";
+        String sql = withStages
+                ? "SELECT b.*, s.id AS stage_id, s.stage_name, s.duration_ms AS stage_duration_ms,"
+                        + " s.result AS stage_result FROM (" + builds + ") b"
+                        + " LEFT JOIN stages s ON s.build_id = b.id ORDER BY b.timestamp, b.id, s.id"
+                : builds;
+        try (Connection conn = getConnection()) {
+            long lastId;
+            long total = -1;
+            if (previous == null) {
+                // the id, the count and the first page of the same moment
+                conn.setAutoCommit(false);
+                try (Statement stmt = conn.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT COALESCE(MAX(id), 0) FROM builds")) {
+                    lastId = rs.next() ? rs.getLong(1) : 0;
+                }
+                if (counted) {
+                    total = count(conn, where + " AND id <= ?", lower, upper, scope, lastId);
+                }
+            } else {
+                lastId = previous.lastId;
+            }
+            Page page = new Page(lastId, total);
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, lower);
+                ps.setLong(2, upper);
+                int index = scope.bind(ps, 3);
+                ps.setLong(index++, lastId);
+                if (after != null) {
+                    ps.setLong(index++, after.timestamp);
+                    ps.setLong(index++, after.timestamp);
+                    ps.setLong(index++, after.id);
+                }
+                ps.setInt(index, streamPageSize);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        long id = rs.getLong("id");
+                        int last = page.builds.size() - 1;
+                        if (last < 0 || page.builds.get(last).id != id) {
+                            page.builds.add(BuildRecord.fromResultSet(rs));
+                            page.stages.add(new ArrayList<>());
+                            last++;
+                        }
+                        if (withStages) {
+                            long stageId = rs.getLong("stage_id");
+                            if (!rs.wasNull()) {
+                                page.stages.get(last).add(new StageRecord(stageId, id, rs.getString("stage_name"),
+                                        rs.getLong("stage_duration_ms"), rs.getString("stage_result")));
+                            }
+                        }
+                    }
+                }
+            }
+            if (previous == null) {
+                conn.commit();
+            }
+            return page;
+        }
+    }
+
+    private static long count(Connection conn, String where, long fromMs, long toMs, JobScope scope, long lastId)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM builds" + where)) {
+            ps.setLong(1, fromMs);
+            ps.setLong(2, toMs);
+            ps.setLong(scope.bind(ps, 3), lastId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0;
+            }
+        }
     }
 
     /**
@@ -707,8 +868,7 @@ public class MetricsStore {
     public List<BuildRecord> getBuildsFinishedBetween(long afterMs, long untilMs, Set<String> excludedJobs) {
         List<BuildRecord> records = new ArrayList<>();
         JobScope scope = JobScope.excluding(excludedJobs);
-        String sql = "SELECT * FROM builds WHERE timestamp + duration_ms > ? AND timestamp + duration_ms <= ?"
-                + scope.condition("job_name") + " ORDER BY timestamp";
+        String sql = "SELECT * FROM builds" + finishedBetween(scope) + " ORDER BY timestamp";
         try (Connection conn = getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, afterMs);
@@ -723,6 +883,22 @@ public class MetricsStore {
             LOGGER.log(Level.WARNING, "Failed to query finished builds", e);
         }
         return records;
+    }
+
+    private static String finishedBetween(JobScope scope) {
+        return " WHERE timestamp + duration_ms > ? AND timestamp + duration_ms <= ?" + scope.condition("job_name");
+    }
+
+    /**
+     * The builds {@link #getBuildsFinishedBetween} returns, in the same order, each with its
+     * stages, handed to {@code sink} as they are read rather than kept, in pages as
+     * {@link #streamPages} reads them, and counted. Throws when a read fails.
+     */
+    public void streamBuildsFinishedBetween(long afterMs, long untilMs, Set<String> excludedJobs, BuildSink sink)
+            throws SQLException, IOException {
+        JobScope scope = JobScope.excluding(excludedJobs);
+        // ties on start time in the id order getBuildsFinishedBetween reads them in, through idx_builds_timestamp
+        streamPages(finishedBetween(scope), afterMs, untilMs, scope, true, true, sink);
     }
 
     public List<String> getAllJobNames() {

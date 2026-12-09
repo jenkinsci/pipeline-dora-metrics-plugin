@@ -3,16 +3,22 @@ package io.jenkins.plugins.dorametrics;
 import hudson.model.Item;
 import hudson.model.Items;
 import hudson.model.Job;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
 import io.jenkins.plugins.dorametrics.store.JobScope;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import jenkins.model.Jenkins;
 import org.kohsuke.stapler.Stapler;
 import org.kohsuke.stapler.StaplerRequest2;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Decides which recorded pipelines the current user may see. Build data is
@@ -138,5 +144,50 @@ public final class JobVisibility {
         Set<String> shown = new HashSet<>(readableByCurrentUser(jenkins));
         shown.removeAll(excluded);
         return JobScope.only(shown);
+    }
+
+    /**
+     * Asks again whether the user of a request may read each job, for a read that goes on after
+     * {@link JobVisibility#scopeForCurrentUser} was worked out, such as an export read in pages.
+     * A job the user may not read, renamed or moved to one of the user's job names in the
+     * meantime, would otherwise show its builds under that name. An administrator may read every
+     * job and is not asked again.
+     */
+    public static final class Recheck {
+
+        /** Null for a user who may read every job. */
+        private final Authentication user;
+
+        private Recheck(Authentication user) {
+            this.user = user;
+        }
+
+        /** For the user of the current request, so it is made on that request's thread. */
+        public static Recheck forCurrentUser() {
+            Jenkins jenkins = Jenkins.getInstanceOrNull();
+            if (jenkins == null || jenkins.hasPermission(Jenkins.ADMINISTER)) {
+                return new Recheck(null);
+            }
+            return new Recheck(Jenkins.getAuthentication2());
+        }
+
+        /**
+         * A check for one page of a read. It asks {@link JobVisibility#canRead} as the request's
+         * user once per job name and keeps the answer, so a job renamed or moved after that is
+         * seen by the check made for the next page.
+         */
+        public Predicate<String> forPage() {
+            if (user == null) {
+                return name -> true;
+            }
+            Map<String, Boolean> answers = new HashMap<>();
+            return name -> answers.computeIfAbsent(name, this::canReadAsUser);
+        }
+
+        private boolean canReadAsUser(String jobFullName) {
+            try (ACLContext ignored = ACL.as2(user)) {
+                return canRead(jobFullName);
+            }
+        }
     }
 }

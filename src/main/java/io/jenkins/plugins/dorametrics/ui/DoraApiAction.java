@@ -9,6 +9,7 @@ import io.jenkins.plugins.dorametrics.dora.DoraCalculator;
 import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraMetric;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
+import io.jenkins.plugins.dorametrics.store.JobScope;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.MetricsStore.BuildRecord;
 import io.jenkins.plugins.dorametrics.util.BadParameterException;
@@ -22,11 +23,16 @@ import org.kohsuke.stapler.verb.GET;
 import org.kohsuke.stapler.verb.POST;
 
 import io.jenkins.plugins.dorametrics.util.Period;
+import java.io.IOException;
+import java.io.Writer;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
 import static io.jenkins.plugins.dorametrics.util.JsonValues.orNull;
@@ -36,6 +42,8 @@ import static io.jenkins.plugins.dorametrics.util.JsonValues.orNull;
  */
 @Extension
 public class DoraApiAction implements RootAction {
+
+    private static final Logger LOGGER = Logger.getLogger(DoraApiAction.class.getName());
 
     /** The period of the overview and the rankings when a request gives none. */
     static final int DEFAULT_DAYS = 30;
@@ -294,52 +302,105 @@ public class DoraApiAction implements RootAction {
         long fromMs = period.fromMs;
 
         MetricsStore store = MetricsStore.getInstance();
-        List<BuildRecord> builds = store.getAllBuilds(fromMs, toMs,
-                JobVisibility.scopeForCurrentUser(DoraGlobalConfiguration.get(), store));
-
-        if ("csv".equalsIgnoreCase(format)) {
-            StringBuilder csv = new StringBuilder();
-            csv.append("job_name,build_number,timestamp,duration_ms,result,trigger_type,branch\n");
-            for (BuildRecord b : builds) {
-                // a plain \n on every platform, so the export does not depend on the controller's OS
-                csv.append(String.format(Locale.ROOT, "%s,%d,%d,%d,%s,%s,%s",
-                        escapeCsv(b.jobName), b.buildNumber, b.timestamp, b.durationMs,
-                        escapeCsv(b.result), escapeCsv(b.triggerType),
-                        escapeCsv(b.branch != null ? b.branch : ""))).append('\n');
-            }
-            final String csvStr = csv.toString();
-            return new org.kohsuke.stapler.HttpResponse() {
-                @Override
-                public void generateResponse(org.kohsuke.stapler.StaplerRequest2 req,
-                                              org.kohsuke.stapler.StaplerResponse2 rsp,
-                                              Object node) throws java.io.IOException, jakarta.servlet.ServletException {
+        JobScope scope = JobVisibility.scopeForCurrentUser(DoraGlobalConfiguration.get(), store);
+        boolean csv = "csv".equalsIgnoreCase(format);
+        // written as the builds are read, so a long period is never held in memory
+        return new org.kohsuke.stapler.HttpResponse() {
+            @Override
+            public void generateResponse(org.kohsuke.stapler.StaplerRequest2 req,
+                                          org.kohsuke.stapler.StaplerResponse2 rsp,
+                                          Object node) throws java.io.IOException, jakarta.servlet.ServletException {
+                if (csv) {
                     rsp.setContentType("text/csv;charset=UTF-8");
                     rsp.setHeader("Content-Disposition", "attachment; filename=dora-metrics-export.csv");
-                    rsp.getWriter().write(csvStr);
+                } else {
+                    rsp.setStatus(200);
+                    rsp.setContentType("application/json;charset=UTF-8");
                 }
-            };
+                writeExport(store, fromMs, toMs, days, period.zone.getId(), scope, csv, rsp.getWriter());
+            }
+        };
+    }
+
+    private static final String CSV_HEADER = "job_name,build_number,timestamp,duration_ms,result,trigger_type,branch\n";
+
+    /**
+     * Writes the export of the builds in the window as they are read. A read that fails before
+     * the first build gives an empty export and a warning in the log. One that fails after it
+     * ends the export there, with a warning in the log. A JSON export then lacks its closing
+     * brackets, so it does not parse. A CSV export ends after its last complete row.
+     */
+    static void writeExport(MetricsStore store, long fromMs, long toMs, int days, String zone, JobScope scope,
+                            boolean csv, Writer out) throws IOException {
+        long[] written = {-1};
+        try {
+            store.streamAllBuilds(fromMs, toMs, scope, !csv, new MetricsStore.BuildSink() {
+                // the user's jobs were worked out when the request started, and every page is a read
+                // of its own, so each page asks again whether the user may still read each job
+                private final JobVisibility.Recheck recheck = JobVisibility.Recheck.forCurrentUser();
+
+                @Override
+                public java.util.function.Predicate<String> jobsTaken() {
+                    return recheck.forPage();
+                }
+
+                @Override
+                public void start(long total) throws IOException {
+                    out.write(csv ? CSV_HEADER : jsonExportHead(days, zone, total));
+                    written[0] = 0;
+                }
+
+                @Override
+                public void build(BuildRecord b, List<MetricsStore.StageRecord> stages) throws IOException {
+                    if (csv) {
+                        // a plain \n on every platform, so the export does not depend on the controller's OS
+                        out.write(String.format(Locale.ROOT, "%s,%d,%d,%d,%s,%s,%s",
+                                escapeCsv(b.jobName), b.buildNumber, b.timestamp, b.durationMs,
+                                escapeCsv(b.result), escapeCsv(b.triggerType),
+                                escapeCsv(b.branch != null ? b.branch : "")));
+                        out.write('\n');
+                    } else {
+                        if (written[0] > 0) {
+                            out.write(',');
+                        }
+                        JSONObject j = new JSONObject();
+                        j.put("job", b.jobName);
+                        j.put("build", b.buildNumber);
+                        j.put("timestamp", b.timestamp);
+                        j.put("duration_ms", b.durationMs);
+                        j.put("result", b.result);
+                        j.put("trigger", orNull(b.triggerType));
+                        j.put("branch", orNull(b.branch));
+                        j.write(out);
+                    }
+                    written[0]++;
+                }
+            });
+        } catch (SQLException e) {
+            if (written[0] >= 0) {
+                // the answer is under way and can no longer become an error, so it stops here, and a
+                // JSON export is left without its closing brackets so that it does not parse
+                LOGGER.log(Level.WARNING, "The export was cut short after " + written[0] + " builds, reading them failed", e);
+                out.close();
+                return;
+            }
+            LOGGER.log(Level.WARNING, "Failed to query all builds", e);
+            out.write(csv ? CSV_HEADER : jsonExportHead(days, zone, 0));
         }
-
-        JSONArray arr = new JSONArray();
-        for (BuildRecord b : builds) {
-            JSONObject j = new JSONObject();
-            j.put("job", b.jobName);
-            j.put("build", b.buildNumber);
-            j.put("timestamp", b.timestamp);
-            j.put("duration_ms", b.durationMs);
-            j.put("result", b.result);
-            j.put("trigger", orNull(b.triggerType));
-            j.put("branch", orNull(b.branch));
-            arr.add(j);
+        if (!csv) {
+            out.write("]}");
         }
+        out.close();
+    }
 
-        JSONObject json = new JSONObject();
-        json.put("period_days", days);
-        json.put("time_zone", period.zone.getId());
-        json.put("total_builds", builds.size());
-        json.put("builds", arr);
-
-        return new org.kohsuke.stapler.json.JsonHttpResponse(json, 200);
+    /** What the JSON export starts with, written by JSONObject as the whole answer would be, up to its builds. */
+    private static String jsonExportHead(int days, String zone, long total) {
+        JSONObject head = new JSONObject();
+        head.put("period_days", days);
+        head.put("time_zone", zone);
+        head.put("total_builds", total);
+        String text = head.toString();
+        return text.substring(0, text.length() - 1) + ",\"builds\":[";
     }
 
     private static Period period(String days, String from, String to, String tz, int defaultDays) {
