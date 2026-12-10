@@ -1,9 +1,12 @@
 package io.jenkins.plugins.dorametrics.collectors;
 
+import hudson.ExtensionList;
 import hudson.init.Terminator;
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.Run;
+import hudson.model.TaskListener;
+import hudson.model.listeners.RunListener;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import org.junit.jupiter.api.AfterEach;
@@ -11,12 +14,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.LogRecorder;
+import org.jvnet.hudson.test.TestExtension;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +31,7 @@ import java.util.logging.Level;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -96,18 +103,47 @@ class RecordingQueueTest {
         assertEquals(List.of("app #1", "app #2"), started, "both are written once the storage answers");
     }
 
+    /**
+     * How long each build's own thread spent from the end of the build to this listener, which runs
+     * after the one that waits for the write: that wait plus the other completion listeners before
+     * this one. Not the time the build sat in the queue or ran, which a loaded machine stretches.
+     */
+    @TestExtension({"onceTheWriterIsBehindBuildsStopWaiting", "oneSlowWriteCostsOneBuildTheWaitNotEveryBuild"})
+    public static class WaitAfterTheBuild extends RunListener<Run<?, ?>> {
+        final Map<Integer, Long> waitedMs = new ConcurrentHashMap<>();
+
+        @Override
+        public void onCompleted(Run<?, ?> run, TaskListener listener) {
+            waitedMs.put(run.getNumber(), System.currentTimeMillis() - (run.getStartTimeInMillis() + run.getDuration()));
+        }
+    }
+
+    /** The timer, once it is known to run after the listener that waits, as listeners of one ordinal go by class name. */
+    private static WaitAfterTheBuild waitTimer() {
+        ExtensionList<RunListener> listeners = RunListener.all();
+        WaitAfterTheBuild timer = listeners.get(WaitAfterTheBuild.class);
+        assertTrue(listeners.indexOf(listeners.get(BuildDataCollector.class)) < listeners.indexOf(timer),
+                "the timer runs after the listener that waits for the write: " + listeners);
+        return timer;
+    }
+
+    private static long waited(WaitAfterTheBuild timer, int build) {
+        Long ms = timer.waitedMs.get(build);
+        assertNotNull(ms, "build " + build + " reached the completion listeners");
+        return ms;
+    }
+
     @Test
     void onceTheWriterIsBehindBuildsStopWaiting() throws Exception {
         System.setProperty(RecordingQueue.WAIT_PROPERTY, "8");
         recorderThatHangs();
         FreeStyleProject app = j.createFreeStyleProject("app");
+        WaitAfterTheBuild timer = waitTimer();
 
-        long t0 = System.nanoTime();
         j.buildAndAssertSuccess(app);
-        long first = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
-        long t1 = System.nanoTime();
+        long first = waited(timer, 1);
         j.buildAndAssertSuccess(app);
-        long second = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t1);
+        long second = waited(timer, 2);
 
         assertTrue(first >= 8000, "the first build waits for its write, " + first + "ms");
         assertTrue(second < 8000, "the second does not wait behind a write that is already late, " + second + "ms");
@@ -128,14 +164,13 @@ class RecordingQueueTest {
             }
         };
         FreeStyleProject app = j.createFreeStyleProject("app");
-        long t0 = System.nanoTime();
+        WaitAfterTheBuild timer = waitTimer();
         j.buildAndAssertSuccess(app);
-        long first = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+        long first = waited(timer, 1);
         awaitStarted(1);
         Thread.sleep(1500);
-        long t1 = System.nanoTime();
         j.buildAndAssertSuccess(app);
-        long second = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t1);
+        long second = waited(timer, 2);
 
         assertTrue(first >= 2000, "the first build waits out its write, " + first + "ms");
         assertTrue(second < 2000, "the next one does not wait again, " + second + "ms");

@@ -24,8 +24,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class WithoutMcpServerTest {
 
+    // no inbound agent port, as the pom sets for the other tests: stopping Jenkins wakes that listener by
+    // connecting to the wildcard address, which on some hosts blocks until the TCP connect timeout
     @RegisterExtension
-    private final RealJenkinsExtension rr = new RealJenkinsExtension().omitPlugins("mcp-server");
+    private final RealJenkinsExtension rr = new RealJenkinsExtension().omitPlugins("mcp-server")
+            .javaOptions("-Djenkins.model.Jenkins.slaveAgentPort=-1", "-Djenkins.model.Jenkins.slaveAgentPortEnforce=true");
 
     @Test
     void loadsAndServesTheApiWithoutTheMcpServerPlugin() throws Throwable {

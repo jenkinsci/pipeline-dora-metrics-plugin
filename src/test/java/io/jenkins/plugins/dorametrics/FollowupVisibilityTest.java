@@ -229,7 +229,7 @@ class FollowupVisibilityTest {
         WorkflowJob p = j.createProject(WorkflowJob.class, "late");
         p.setDefinition(new CpsFlowDefinition("stage('s') { sleep 3 }", true));
         WorkflowRun run = p.scheduleBuild2(0).waitForStart();
-        Thread.sleep(1000);
+        j.waitForMessage("Sleeping for", run);
         p.delete();
         j.waitForCompletion(run);
         assertEquals(0, rows("late"));
