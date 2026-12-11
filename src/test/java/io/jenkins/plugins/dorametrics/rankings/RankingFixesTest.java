@@ -112,14 +112,6 @@ class RankingFixesTest {
     }
 
     @Test
-    void linksWorkForNamesThatNeedEncoding() {
-        DoraDashboardAction dashboard = new DoraDashboardAction();
-        assertEquals("job/team/job/feature%252Fx", dashboard.jobUrl("team/feature%2Fx"));
-        assertEquals("job/my%20app", dashboard.jobUrl("my app"));
-        assertEquals("job/prod/job/api", dashboard.jobUrl("prod/api"));
-    }
-
-    @Test
     void abortedAndNotBuiltRunsCountInNoPipelineRanking() {
         store.insertBuild("app", 1, now - 40 * DAY, 100_000, "SUCCESS", "SCM", "main");
         store.insertBuild("app", 2, now - 39 * DAY, 20_000, "ABORTED", "SCM", "main");

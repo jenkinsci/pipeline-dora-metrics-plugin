@@ -19,6 +19,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CsvEscapingTest {
 
     @Test
+    void escapeCsvNull() {
+        assertEquals("", DoraApiAction.escapeCsv(null));
+    }
+
+    @Test
+    void escapeCsvSimple() {
+        assertEquals("simple", DoraApiAction.escapeCsv("simple"));
+    }
+
+    @Test
+    void escapeCsvComma() {
+        assertEquals("\"has,comma\"", DoraApiAction.escapeCsv("has,comma"));
+    }
+
+    @Test
+    void escapeCsvQuotes() {
+        assertEquals("\"has\"\"quote\"", DoraApiAction.escapeCsv("has\"quote"));
+    }
+
+    @Test
+    void escapeCsvFormulaInjection() {
+        assertEquals("'=formula", DoraApiAction.escapeCsv("=formula"));
+        assertEquals("'+dangerous", DoraApiAction.escapeCsv("+dangerous"));
+        assertEquals("'-negative", DoraApiAction.escapeCsv("-negative"));
+        assertEquals("'@mention", DoraApiAction.escapeCsv("@mention"));
+    }
+
+    @Test
+    void escapeCsvNewlines() {
+        assertEquals("\"has\nnewline\"", DoraApiAction.escapeCsv("has\nnewline"));
+    }
+
+    @Test
     void aValueWithASemicolonIsQuoted() {
         assertEquals("\"a;=1+1\"", DoraApiAction.escapeCsv("a;=1+1"));
         assertEquals("\"release;1\"", DoraApiAction.escapeCsv("release;1"));

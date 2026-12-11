@@ -47,8 +47,9 @@
         <hpi.bundledArtifacts>sqlite-jdbc</hpi.bundledArtifacts>
         <!-- The oldest MCP Server release the MCP tools are tested and supported on. An installed MCP Server
              plugin older than this stops this plugin from loading until it is updated, so raise it only when
-             the code needs it. Renovate leaves it alone. -->
-        <mcp-server.version>0.217.va_68c4a_0fc67c</mcp-server.version>
+             the code or the tests need it. 0.231 is the first that lets the tests turn off its 5 second wait
+             at every Jenkins stop. Renovate leaves it alone. -->
+        <mcp-server.version>0.231.v79b_26fb_c8182</mcp-server.version>
     </properties>
 
     <dependencyManagement>
@@ -173,6 +174,9 @@
                              to the wildcard address, which on some hosts blocks until the TCP connect timeout. -->
                         <jenkins.model.Jenkins.slaveAgentPort>-1</jenkins.model.Jenkins.slaveAgentPort>
                         <jenkins.model.Jenkins.slaveAgentPortEnforce>true</jenkins.model.Jenkins.slaveAgentPortEnforce>
+                        <!-- MCP Server waits 5 seconds at every Jenkins stop so its clients can see the shutdown.
+                             No test looks for that. -->
+                        <io.jenkins.plugins.mcp.server.HealthEndpoint.shutdownGracePeriodSeconds>0</io.jenkins.plugins.mcp.server.HealthEndpoint.shutdownGracePeriodSeconds>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>

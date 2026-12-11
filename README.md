@@ -119,7 +119,7 @@ without its closing brackets, so it does not parse. A CSV export ends after its 
 
 **MCP tools**
 
-With the [MCP Server plugin](https://plugins.jenkins.io/mcp-server/) installed, version 0.217 or later, AI agents
+With the [MCP Server plugin](https://plugins.jenkins.io/mcp-server/) installed, version 0.231 or later, AI agents
 connected to Jenkins over MCP can read the same data through four read-only tools:
 
 | Tool | Returns the JSON of | Parameters |
@@ -143,7 +143,7 @@ doesn't exist and one the user can't read get the same error. What a tool return
 the agent that called it and to the model behind it.
 
 The MCP Server plugin is an optional dependency, so nothing changes on a controller without it. Where an MCP Server
-plugin older than 0.217 is installed, this plugin won't load until MCP Server is updated. Updating this plugin from the
+plugin older than 0.231 is installed, this plugin won't load until MCP Server is updated. Updating this plugin from the
 plugin manager updates such an MCP Server plugin to its latest release as well. Restart Jenkins after updating. Builds
 that finish while this plugin is not loaded are not recorded, and Import history adds the ones Jenkins still has within
 the import window.
