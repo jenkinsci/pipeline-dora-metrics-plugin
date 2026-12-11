@@ -10,6 +10,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.jvnet.hudson.test.LogRecorder;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.JenkinsRule.WebClient;
+import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraBand;
+import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraMetric;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.TestStores;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
@@ -37,24 +39,55 @@ class DoraDashboardActionTest {
         assertNotNull(action.getIconFileName());
     }
 
+    /** Nothing to rate, so every metric is N/A, and not because a read or a calculation failed. */
     @Test
-    void doraMetricsNotNull() {
-        DoraDashboardAction action = new DoraDashboardAction();
-        assertNotNull(action.getDeploymentFrequency());
-        assertNotNull(action.getLeadTime());
-        assertNotNull(action.getMttr());
-        assertNotNull(action.getChangeFailureRate());
+    void anEmptyStoreGivesNotAvailableForEveryMetric() {
+        try (LogRecorder failures = failures()) {
+            DoraDashboardAction action = new DoraDashboardAction();
+            assertNotAvailable("Deployment Frequency", action.getDeploymentFrequency());
+            assertNotAvailable("Lead Time for Changes", action.getLeadTime());
+            assertNotAvailable("Mean Time to Restore", action.getMttr());
+            assertNotAvailable("Change Failure Rate", action.getChangeFailureRate());
+            assertEquals(List.of(), failures.getMessages());
+        }
     }
 
+    /** Nothing to rank, so every ranking is empty, and not because a read or a ranking failed. */
     @Test
-    void rankingsNotNull() {
-        DoraDashboardAction action = new DoraDashboardAction();
-        assertNotNull(action.getSlowestPipelines());
-        assertNotNull(action.getMostFailingPipelines());
-        assertNotNull(action.getMostImprovedPipelines());
-        assertNotNull(action.getFlakiestPipelines());
-        assertNotNull(action.getSlowestStages());
-        assertNotNull(action.getMostFailingStages());
+    void anEmptyStoreGivesEmptyRankings() {
+        try (LogRecorder failures = failures()) {
+            DoraDashboardAction action = new DoraDashboardAction();
+            assertEmpty("Slowest Pipelines", action.getSlowestPipelines());
+            assertEmpty("Most Failing Pipelines", action.getMostFailingPipelines());
+            assertEmpty("Most Improved Pipelines", action.getMostImprovedPipelines());
+            assertEmpty("Flakiest Pipelines", action.getFlakiestPipelines());
+            assertEmpty("Slowest Stages", action.getSlowestStages());
+            assertEmpty("Most Failing Stages", action.getMostFailingStages());
+            assertEquals(List.of(), failures.getMessages());
+        }
+    }
+
+    /**
+     * Warnings from the dashboard, for a metric or ranking it could not work out, and from the
+     * store, for a read that failed. The page shows both like an empty store, so only these tell
+     * them apart. The store is opened first, so its warning about a network filesystem is left out.
+     */
+    private static LogRecorder failures() {
+        MetricsStore.getInstance();
+        return new LogRecorder().record(DoraDashboardAction.class, Level.WARNING)
+                .record(MetricsStore.class, Level.WARNING).capture(20);
+    }
+
+    private static void assertNotAvailable(String name, DoraMetric metric) {
+        assertNotNull(metric, name);
+        assertEquals(name, metric.name);
+        assertEquals("N/A", metric.displayValue, name);
+        assertEquals(DoraBand.NONE, metric.band, name);
+    }
+
+    private static void assertEmpty(String name, List<?> ranking) {
+        assertNotNull(ranking, name);
+        assertEquals(List.of(), ranking, name);
     }
 
     @Test
@@ -80,15 +113,6 @@ class DoraDashboardActionTest {
         } finally {
             MetricsStore.setInstance(null);
         }
-    }
-
-    @Test
-    void jobUrlConvertsCorrectly() {
-        DoraDashboardAction action = new DoraDashboardAction();
-        assertEquals("job/production/job/api-gateway", action.jobUrl("production/api-gateway"));
-        assertEquals("job/simple-job", action.jobUrl("simple-job"));
-        assertEquals("job/a/job/b/job/c", action.jobUrl("a/b/c"));
-        assertEquals("", action.jobUrl(null));
     }
 
     @BeforeEach

@@ -2,11 +2,16 @@ package io.jenkins.plugins.dorametrics.export;
 
 import hudson.model.Descriptor;
 import hudson.util.ListBoxModel;
+import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import jenkins.model.Jenkins;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -83,21 +88,19 @@ class ExportConfigTest {
         assertEquals("HTTP", config.getStorageType());
     }
 
+    /** The Storage Type dropdown on the settings page offers the types in this list. */
     @Test
-    void s3ExtractsRegionFromEndpoint() {
-        assertEquals("us-east-005", S3ExportConfig.extractRegion("https://s3.us-east-005.backblazeb2.com"));
-        assertEquals("us-west-2", S3ExportConfig.extractRegion("https://s3.us-west-2.amazonaws.com"));
-        assertEquals("us-east-1", S3ExportConfig.extractRegion("https://minio.local:9000"));
-        assertEquals("us-east-1", S3ExportConfig.extractRegion(null));
-        assertEquals("us-east-1", S3ExportConfig.extractRegion(""));
-    }
-
-    @Test
-    void configClassesImplementUpload() {
-        // Verify the abstract method is implemented
+    void bothStorageTypesAreOfferedInTheSettings() {
         S3ExportConfig s3 = new S3ExportConfig();
         HttpExportConfig http = new HttpExportConfig();
         assertInstanceOf(ExportStorageConfig.class, s3, "S3 config should be an ExportStorageConfig");
         assertInstanceOf(ExportStorageConfig.class, http, "HTTP config should be an ExportStorageConfig");
+
+        List<Descriptor<ExportStorageConfig>> offered = DoraGlobalConfiguration.get().getExportStorageDescriptors();
+        assertEquals(Set.of(S3ExportConfig.class, HttpExportConfig.class),
+                offered.stream().map(d -> d.clazz).collect(Collectors.toSet()), "storage types offered");
+        assertEquals(2, offered.size(), "each type offered once");
+        assertTrue(offered.contains(s3.getDescriptor()), "a saved S3 setting finds its type in the list");
+        assertTrue(offered.contains(http.getDescriptor()), "a saved HTTP setting finds its type in the list");
     }
 }

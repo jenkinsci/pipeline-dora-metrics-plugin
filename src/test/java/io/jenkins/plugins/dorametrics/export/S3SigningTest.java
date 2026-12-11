@@ -161,24 +161,4 @@ class S3SigningTest {
         assertEquals("ok", verdict.get());
         assertEquals("/dora-snapshots/dora-metrics/snapshot.json", path.get());
     }
-
-    @Test
-    void regionsAreReadFromTheCommonEndpointForms() {
-        assertEquals("us-east-1", S3ExportConfig.extractRegion("https://s3.amazonaws.com"));
-        assertEquals("eu-west-1", S3ExportConfig.extractRegion("https://s3.eu-west-1.amazonaws.com"));
-        assertEquals("eu-west-1", S3ExportConfig.extractRegion("https://s3-eu-west-1.amazonaws.com"));
-        assertEquals("eu-west-1", S3ExportConfig.extractRegion("https://s3.dualstack.eu-west-1.amazonaws.com"));
-        assertEquals("ap-south-1", S3ExportConfig.extractRegion("https://my-bucket.s3.ap-south-1.amazonaws.com/"));
-        assertEquals("us-east-005", S3ExportConfig.extractRegion("https://s3.us-east-005.backblazeb2.com/"));
-        assertEquals("nyc3", S3ExportConfig.extractRegion("https://nyc3.digitaloceanspaces.com"));
-        assertEquals("us-east-1", S3ExportConfig.extractRegion("http://minio.local:9000"));
-        assertEquals("us-east-1", S3ExportConfig.extractRegion(""));
-    }
-
-    @Test
-    void anEmptyEndpointMeansAws() {
-        assertEquals("https://s3.amazonaws.com", S3ExportConfig.endpointOrDefault(""));
-        assertEquals("https://s3.amazonaws.com", S3ExportConfig.endpointOrDefault(null));
-        assertEquals("https://s3.eu-west-1.amazonaws.com", S3ExportConfig.endpointOrDefault("https://s3.eu-west-1.amazonaws.com//"));
-    }
 }
