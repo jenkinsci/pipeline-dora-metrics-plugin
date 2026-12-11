@@ -58,11 +58,10 @@ class LeadTimeEquivalenceTest {
             }
             Files.deleteIfExists(db);
         }
-        System.out.printf("lead time: %d stores, %d queries compared, %d with lead times, %d lead times, %d different%n",
-                STORES, compared, withRows, rows, differences.size());
         assertTrue(differences.isEmpty(), differences.size() + " differ, first: "
                 + differences.subList(0, Math.min(3, differences.size())));
         assertEquals((long) STORES * QUERIES, compared);
-        assertTrue(withRows > compared / 4, "most queries should find lead times, found " + withRows);
+        assertTrue(withRows > compared / 4, "most queries should find lead times, found " + withRows + " of "
+                + compared + ", " + rows + " lead times");
     }
 }
