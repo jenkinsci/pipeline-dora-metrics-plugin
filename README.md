@@ -159,7 +159,7 @@ A `RunListener` records every build of a tracked job when it finishes, Pipeline 
 - Duration and result of each pipeline stage that ran. The result is SUCCESS, UNSTABLE, FAILURE, ABORTED or NOT_BUILT. A stage Declarative skipped is not recorded, and a parallel branch holding just one stage is recorded once, as that stage
 - Commit id and time, for lead time. Author names are not kept
 
-Author names an older release stored are cleared the first time the plugin opens its database after Jenkins starts, such as to record a build, show the dashboard or run its hourly task. SQLite can keep their bytes in the file until it reuses that space. To remove them at once, stop Jenkins and run `sqlite3 metrics.db 'VACUUM;'` in the folder that holds it.
+Author names an older release stored are cleared the first time the plugin opens its database after Jenkins starts, such as to record a build, show the dashboard or run its hourly task. If the database cannot be written then, the first write that works afterwards clears them, without a restart. If that fails too, they wait for the next start. SQLite can keep their bytes in the file until it reuses that space. To remove them at once, stop Jenkins and run `sqlite3 metrics.db 'VACUUM;'` in the folder that holds it.
 
 **Storage:** about 0.5 KB per build with five stages and two commits, measured on a compacted database of 1,538 builds. Stages and commits are most of it, so a build without them takes less. 100 builds a day come to about 18 MB a year.
 
@@ -244,6 +244,10 @@ are skipped, so on an instance that has been collecting for a while the run find
 | Time to restore | under 1 hour | under 1 day | under 7 days |
 | Change failure rate | 5% or less | 10% or less | 15% or less |
 
+A threshold must be a number, and not negative. A change failure rate goes up to 100, and a time up to 9223372036854775 seconds, the most that still counts in milliseconds. The form shows an error for anything else.
+
+JCasC and the saved settings file skip the form, so the plugin checks what they give it. For deployment frequency and change failure rate, `NaN` or `Infinity` gets the default, below 0 gets 0, and a rate above 100 gets 100, each with a warning in the Jenkins log. A time threshold has to be a whole number of seconds that fits in a long. Below 0 gets 0 and above the maximum gets the maximum, each with a warning. Anything else, such as `"86400.0"`, `"NaN"` or `99999999999999999999`, becomes 0 in JCasC and is not read from the settings file, which keeps the default, with no warning. A time of 0 means no build reaches that band. A settings file that holds a replaced value logs the warning at every start until the System page is saved.
+
 ### Configuration as Code
 
 The settings can also be set with JCasC, under `unclassified` and `doraGlobalConfiguration`:
@@ -261,6 +265,8 @@ unclassified:
 ```
 
 Put decimal thresholds in quotes, as the JCasC export writes them. An unquoted decimal such as `2.0` is skipped without an error.
+
+Thresholds follow the rules above, so `cfrMediumPercent: "NaN"` applies as the default `15.0` with a warning, and an export does not write `NaN`.
 
 ## Architecture
 

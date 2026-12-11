@@ -1,12 +1,20 @@
 package io.jenkins.plugins.dorametrics.collectors;
 
 import hudson.ExtensionList;
+import hudson.Launcher;
 import hudson.init.Terminator;
+import hudson.model.AbstractBuild;
+import hudson.model.AbstractProject;
+import hudson.model.BuildListener;
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.Run;
 import hudson.model.TaskListener;
 import hudson.model.listeners.RunListener;
+import hudson.tasks.BuildStepDescriptor;
+import hudson.tasks.BuildStepMonitor;
+import hudson.tasks.Publisher;
+import hudson.tasks.Recorder;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import org.junit.jupiter.api.AfterEach;
@@ -17,6 +25,7 @@ import org.jvnet.hudson.test.LogRecorder;
 import org.jvnet.hudson.test.TestExtension;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
@@ -104,32 +113,68 @@ class RecordingQueueTest {
     }
 
     /**
-     * How long each build's own thread spent from the end of the build to this listener, which runs
-     * after the one that waits for the write: that wait plus the other completion listeners before
-     * this one. Not the time the build sat in the queue or ran, which a loaded machine stretches.
+     * How long each build's own thread spent from its last post-build step to this listener, which
+     * runs after the one that waits for the write: that wait plus the completion listeners around it.
+     * Not the time the build sat in the queue or ran, which a loaded machine stretches. Both ends come
+     * from {@link System#nanoTime}, the clock the timed wait counts on, so the figure is never shorter
+     * than the wait. The wall clock can be, as the system slews it to correct the time.
      */
     @TestExtension({"onceTheWriterIsBehindBuildsStopWaiting", "oneSlowWriteCostsOneBuildTheWaitNotEveryBuild"})
     public static class WaitAfterTheBuild extends RunListener<Run<?, ?>> {
+        final Map<Integer, Long> workDoneNanos = new ConcurrentHashMap<>();
         final Map<Integer, Long> waitedMs = new ConcurrentHashMap<>();
 
         @Override
         public void onCompleted(Run<?, ?> run, TaskListener listener) {
-            waitedMs.put(run.getNumber(), System.currentTimeMillis() - (run.getStartTimeInMillis() + run.getDuration()));
+            long now = System.nanoTime();
+            Long workDone = workDoneNanos.get(run.getNumber());
+            if (workDone != null) {
+                waitedMs.put(run.getNumber(), TimeUnit.NANOSECONDS.toMillis(now - workDone));
+            }
         }
     }
 
-    /** The timer, once it is known to run after the listener that waits, as listeners of one ordinal go by class name. */
-    private static WaitAfterTheBuild waitTimer() {
+    /**
+     * Notes when the build's own work is done. A post-build step runs after Jenkins ends the build's
+     * processes, which walks every process on the machine, and just before the completion listeners.
+     */
+    public static class WorkDone extends Recorder {
+        @Override
+        public boolean perform(AbstractBuild<?, ?> build, Launcher launcher, BuildListener listener) {
+            RunListener.all().get(WaitAfterTheBuild.class).workDoneNanos.put(build.getNumber(), System.nanoTime());
+            return true;
+        }
+
+        @Override
+        public BuildStepMonitor getRequiredMonitorService() {
+            return BuildStepMonitor.NONE;
+        }
+
+        @TestExtension({"onceTheWriterIsBehindBuildsStopWaiting", "oneSlowWriteCostsOneBuildTheWaitNotEveryBuild"})
+        public static class DescriptorImpl extends BuildStepDescriptor<Publisher> {
+            @Override
+            public boolean isApplicable(Class<? extends AbstractProject> jobType) {
+                return true;
+            }
+        }
+    }
+
+    /**
+     * The timer, once it is known to run after the listener that waits, as listeners of one ordinal go
+     * by class name, with the step that starts it added to {@code project}.
+     */
+    private static WaitAfterTheBuild waitTimer(FreeStyleProject project) throws IOException {
         ExtensionList<RunListener> listeners = RunListener.all();
         WaitAfterTheBuild timer = listeners.get(WaitAfterTheBuild.class);
         assertTrue(listeners.indexOf(listeners.get(BuildDataCollector.class)) < listeners.indexOf(timer),
                 "the timer runs after the listener that waits for the write: " + listeners);
+        project.getPublishersList().add(new WorkDone());
         return timer;
     }
 
     private static long waited(WaitAfterTheBuild timer, int build) {
         Long ms = timer.waitedMs.get(build);
-        assertNotNull(ms, "build " + build + " reached the completion listeners");
+        assertNotNull(ms, "build " + build + " ran its post-build step and reached the completion listeners");
         return ms;
     }
 
@@ -138,7 +183,7 @@ class RecordingQueueTest {
         System.setProperty(RecordingQueue.WAIT_PROPERTY, "8");
         recorderThatHangs();
         FreeStyleProject app = j.createFreeStyleProject("app");
-        WaitAfterTheBuild timer = waitTimer();
+        WaitAfterTheBuild timer = waitTimer(app);
 
         j.buildAndAssertSuccess(app);
         long first = waited(timer, 1);
@@ -164,7 +209,7 @@ class RecordingQueueTest {
             }
         };
         FreeStyleProject app = j.createFreeStyleProject("app");
-        WaitAfterTheBuild timer = waitTimer();
+        WaitAfterTheBuild timer = waitTimer(app);
         j.buildAndAssertSuccess(app);
         long first = waited(timer, 1);
         awaitStarted(1);

@@ -58,6 +58,9 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     private double cfrHighPercent = 10.0;
     private double cfrMediumPercent = 15.0;
 
+    /** The most seconds a time threshold can hold and still be counted in milliseconds. */
+    private static final long MAX_THRESHOLD_SECONDS = Long.MAX_VALUE / 1000;
+
     // Pre-compiled patterns for performance
     private transient Pattern compiledProductionPattern;
     private transient Pattern compiledExcludedPattern;
@@ -80,6 +83,27 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
             ltHighSeconds = 604800;
             ltMediumSeconds = 2592000;
         }
+    }
+
+    /**
+     * A hand-edited file, or one saved before the setters checked, can hold a threshold the bands
+     * cannot use. Each one read goes through its setter, which replaces it and logs a warning.
+     */
+    @Override
+    public synchronized void load() {
+        super.load();
+        setDfEliteThreshold(getDfEliteThreshold());
+        setDfHighThreshold(getDfHighThreshold());
+        setDfMediumThreshold(getDfMediumThreshold());
+        setLtEliteSeconds(getLtEliteSeconds());
+        setLtHighSeconds(getLtHighSeconds());
+        setLtMediumSeconds(getLtMediumSeconds());
+        setMttrEliteSeconds(getMttrEliteSeconds());
+        setMttrHighSeconds(getMttrHighSeconds());
+        setMttrMediumSeconds(getMttrMediumSeconds());
+        setCfrElitePercent(getCfrElitePercent());
+        setCfrHighPercent(getCfrHighPercent());
+        setCfrMediumPercent(getCfrMediumPercent());
     }
 
     public static DoraGlobalConfiguration get() {
@@ -110,22 +134,105 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
             this.exportStorage = req.bindJSON(io.jenkins.plugins.dorametrics.export.ExportStorageConfig.class, json.getJSONObject("exportStorage"));
         }
 
-        this.dfEliteThreshold = Math.max(0, json.optDouble("dfEliteThreshold", 1.0));
-        this.dfHighThreshold = Math.max(0, json.optDouble("dfHighThreshold", 0.142));
-        this.dfMediumThreshold = Math.max(0, json.optDouble("dfMediumThreshold", 0.033));
-        this.ltEliteSeconds = Math.max(0, json.optLong("ltEliteSeconds", 86400));
-        this.ltHighSeconds = Math.max(0, json.optLong("ltHighSeconds", 604800));
-        this.ltMediumSeconds = Math.max(0, json.optLong("ltMediumSeconds", 2592000));
-        this.mttrEliteSeconds = Math.max(0, json.optLong("mttrEliteSeconds", 3600));
-        this.mttrHighSeconds = Math.max(0, json.optLong("mttrHighSeconds", 86400));
-        this.mttrMediumSeconds = Math.max(0, json.optLong("mttrMediumSeconds", 604800));
-        this.cfrElitePercent = Math.max(0, Math.min(100, json.optDouble("cfrElitePercent", 5.0)));
-        this.cfrHighPercent = Math.max(0, Math.min(100, json.optDouble("cfrHighPercent", 10.0)));
-        this.cfrMediumPercent = Math.max(0, Math.min(100, json.optDouble("cfrMediumPercent", 15.0)));
+        setDfEliteThreshold(number(json, "dfEliteThreshold", 1.0));
+        setDfHighThreshold(number(json, "dfHighThreshold", 0.142));
+        setDfMediumThreshold(number(json, "dfMediumThreshold", 0.033));
+        setLtEliteSeconds(seconds(json, "ltEliteSeconds", 86400));
+        setLtHighSeconds(seconds(json, "ltHighSeconds", 604800));
+        setLtMediumSeconds(seconds(json, "ltMediumSeconds", 2592000));
+        setMttrEliteSeconds(seconds(json, "mttrEliteSeconds", 3600));
+        setMttrHighSeconds(seconds(json, "mttrHighSeconds", 86400));
+        setMttrMediumSeconds(seconds(json, "mttrMediumSeconds", 604800));
+        setCfrElitePercent(number(json, "cfrElitePercent", 5.0));
+        setCfrHighPercent(number(json, "cfrHighPercent", 10.0));
+        setCfrMediumPercent(number(json, "cfrMediumPercent", 15.0));
 
         compilePatterns();
         save();
         return true;
+    }
+
+    /**
+     * A threshold as the form posts it, read with the parse the checks use. Text that is not a
+     * number gives the default. NaN and infinity go on to the setter, which replaces them.
+     */
+    private static double number(JSONObject json, String key, double fallback) {
+        String text = json.optString(key, "");
+        if (text.trim().isEmpty()) return fallback;
+        Double value = parse(text);
+        if (value == null) {
+            replaced(key, text.trim(), "is not a number", fallback);
+            return fallback;
+        }
+        return value;
+    }
+
+    /**
+     * A time threshold as the form posts it. NaN and infinity give the default here, as a long
+     * cannot hold them. A value too large for a long becomes the long maximum, which the setter caps.
+     */
+    private static long seconds(JSONObject json, String key, long fallback) {
+        String text = json.optString(key, "");
+        if (text.trim().isEmpty()) return fallback;
+        Long value = wholeSeconds(text);
+        if (value == null) {
+            replaced(key, text.trim(), "is not a number", fallback);
+            return fallback;
+        }
+        return value;
+    }
+
+    /**
+     * Seconds as the save stores them, for the save and the check alike. A whole number is read
+     * exactly, as a double cannot hold every value up to the maximum. Anything else goes through
+     * the parse the checks use, and a fraction is dropped. Null when it is not a finite number.
+     */
+    private static Long wholeSeconds(String text) {
+        if (text == null) return null;
+        try {
+            return Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            Double value = parse(text);
+            return value == null || !Double.isFinite(value) ? null : value.longValue();
+        }
+    }
+
+    /**
+     * The rule for a band threshold, whichever way it comes in. A band compares with it, and
+     * NaN compares false, so a threshold that is not a number gives the default. Below 0 gives
+     * 0, and above the maximum gives the maximum.
+     */
+    private static double threshold(String key, double value, double fallback, double max) {
+        if (!Double.isFinite(value)) {
+            replaced(key, value, "is not a number", fallback);
+            return fallback;
+        }
+        if (value < 0) {
+            replaced(key, value, "is below 0", 0);
+            return 0;
+        }
+        if (value > max) {
+            replaced(key, value, "is above the maximum", max);
+            return max;
+        }
+        return value;
+    }
+
+    /** The same rule for a time threshold, whose maximum is the most that can be counted in milliseconds. */
+    private static long threshold(String key, long value) {
+        if (value < 0) {
+            replaced(key, value, "is below 0", 0);
+            return 0;
+        }
+        if (value > MAX_THRESHOLD_SECONDS) {
+            replaced(key, value, "is above the maximum", MAX_THRESHOLD_SECONDS);
+            return MAX_THRESHOLD_SECONDS;
+        }
+        return value;
+    }
+
+    private static void replaced(String key, Object value, String why, Object used) {
+        LOGGER.warning("DORA band threshold " + key + " " + value + " " + why + ", " + used + " is used instead");
     }
 
     private String validateRegex(String pattern, String fallback) {
@@ -225,12 +332,18 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     @POST
     @SuppressWarnings("lgtm[jenkins/no-permission-check]")
+    public FormValidation doCheckDfEliteThreshold(@QueryParameter String value) {
+        return validateThreshold(value);
+    }
+
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]")
     public FormValidation doCheckDfHighThreshold(@QueryParameter String value,
                                                  @QueryParameter String dfEliteThreshold,
                                                  @QueryParameter String dfMediumThreshold) {
+        FormValidation threshold = validateThreshold(value);
         Double high = parse(value), elite = parse(dfEliteThreshold), medium = parse(dfMediumThreshold);
-        if (high == null) return value == null || value.isEmpty() ? FormValidation.ok() : FormValidation.error("Must be a number");
-        if (high < 0) return FormValidation.error("Must not be negative");
+        if (threshold.kind != FormValidation.Kind.OK || high == null) return threshold;
         if ((elite != null && elite < high) || (medium != null && high < medium)) {
             return FormValidation.warning("Deploy frequency bands go from most to fewest deploys a day: Elite, then High, then Medium.");
         }
@@ -239,10 +352,36 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     @POST
     @SuppressWarnings("lgtm[jenkins/no-permission-check]")
+    public FormValidation doCheckDfMediumThreshold(@QueryParameter String value) {
+        return validateThreshold(value);
+    }
+
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]")
+    public FormValidation doCheckLtEliteSeconds(@QueryParameter String value) {
+        return validateSeconds(value);
+    }
+
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]")
     public FormValidation doCheckLtHighSeconds(@QueryParameter String value,
                                                @QueryParameter String ltEliteSeconds,
                                                @QueryParameter String ltMediumSeconds) {
+        FormValidation seconds = validateSeconds(value);
+        if (seconds.kind != FormValidation.Kind.OK) return seconds;
         return lowerIsBetter(value, ltEliteSeconds, ltMediumSeconds, "Lead time");
+    }
+
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]")
+    public FormValidation doCheckLtMediumSeconds(@QueryParameter String value) {
+        return validateSeconds(value);
+    }
+
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]")
+    public FormValidation doCheckMttrEliteSeconds(@QueryParameter String value) {
+        return validateSeconds(value);
     }
 
     @POST
@@ -250,7 +389,34 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     public FormValidation doCheckMttrHighSeconds(@QueryParameter String value,
                                                  @QueryParameter String mttrEliteSeconds,
                                                  @QueryParameter String mttrMediumSeconds) {
+        FormValidation seconds = validateSeconds(value);
+        if (seconds.kind != FormValidation.Kind.OK) return seconds;
         return lowerIsBetter(value, mttrEliteSeconds, mttrMediumSeconds, "MTTR");
+    }
+
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]")
+    public FormValidation doCheckMttrMediumSeconds(@QueryParameter String value) {
+        return validateSeconds(value);
+    }
+
+    /** A number the bands can compare with, and not negative. An empty field keeps the default. */
+    private static FormValidation validateThreshold(String value) {
+        Double v = parse(value);
+        if (v == null) return value == null || value.isEmpty() ? FormValidation.ok() : FormValidation.error("Must be a number");
+        if (!Double.isFinite(v)) return FormValidation.error("Must be a number");
+        if (v < 0) return FormValidation.error("Must not be negative");
+        return FormValidation.ok();
+    }
+
+    /** As {@link #validateThreshold}, and no more seconds than can be counted in milliseconds. */
+    private static FormValidation validateSeconds(String value) {
+        FormValidation threshold = validateThreshold(value);
+        Long seconds = threshold.kind == FormValidation.Kind.OK ? wholeSeconds(value) : null;
+        if (seconds != null && seconds > MAX_THRESHOLD_SECONDS) {
+            return FormValidation.error("Must be at most " + MAX_THRESHOLD_SECONDS);
+        }
+        return threshold;
     }
 
     /** For a metric where less is better, the High band has to sit between Elite and Medium. */
@@ -294,6 +460,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         if (value == null || value.isEmpty()) return FormValidation.ok();
         try {
             double v = Double.parseDouble(value);
+            if (!Double.isFinite(v)) return FormValidation.error("Must be a number");
             if (v < 0 || v > 100) return FormValidation.error("Must be between 0 and 100");
             return FormValidation.ok();
         } catch (NumberFormatException e) {
@@ -404,28 +571,29 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     public io.jenkins.plugins.dorametrics.export.ExportStorageConfig getExportStorage() { return exportStorage; }
     public void setExportStorage(io.jenkins.plugins.dorametrics.export.ExportStorageConfig v) { this.exportStorage = v; }
 
+    // Each threshold setter applies the threshold rule, so Configuration as Code stores what the form would.
     public double getDfEliteThreshold() { return dfEliteThreshold; }
-    public void setDfEliteThreshold(double v) { this.dfEliteThreshold = v; }
+    public void setDfEliteThreshold(double v) { this.dfEliteThreshold = threshold("dfEliteThreshold", v, 1.0, Double.MAX_VALUE); }
     public double getDfHighThreshold() { return dfHighThreshold; }
-    public void setDfHighThreshold(double v) { this.dfHighThreshold = v; }
+    public void setDfHighThreshold(double v) { this.dfHighThreshold = threshold("dfHighThreshold", v, 0.142, Double.MAX_VALUE); }
     public double getDfMediumThreshold() { return dfMediumThreshold; }
-    public void setDfMediumThreshold(double v) { this.dfMediumThreshold = v; }
+    public void setDfMediumThreshold(double v) { this.dfMediumThreshold = threshold("dfMediumThreshold", v, 0.033, Double.MAX_VALUE); }
     public long getLtEliteSeconds() { return ltEliteSeconds; }
-    public void setLtEliteSeconds(long v) { this.ltEliteSeconds = v; }
+    public void setLtEliteSeconds(long v) { this.ltEliteSeconds = threshold("ltEliteSeconds", v); }
     public long getLtHighSeconds() { return ltHighSeconds; }
-    public void setLtHighSeconds(long v) { this.ltHighSeconds = v; }
+    public void setLtHighSeconds(long v) { this.ltHighSeconds = threshold("ltHighSeconds", v); }
     public long getLtMediumSeconds() { return ltMediumSeconds; }
-    public void setLtMediumSeconds(long v) { this.ltMediumSeconds = v; }
+    public void setLtMediumSeconds(long v) { this.ltMediumSeconds = threshold("ltMediumSeconds", v); }
     public long getMttrEliteSeconds() { return mttrEliteSeconds; }
-    public void setMttrEliteSeconds(long v) { this.mttrEliteSeconds = v; }
+    public void setMttrEliteSeconds(long v) { this.mttrEliteSeconds = threshold("mttrEliteSeconds", v); }
     public long getMttrHighSeconds() { return mttrHighSeconds; }
-    public void setMttrHighSeconds(long v) { this.mttrHighSeconds = v; }
+    public void setMttrHighSeconds(long v) { this.mttrHighSeconds = threshold("mttrHighSeconds", v); }
     public long getMttrMediumSeconds() { return mttrMediumSeconds; }
-    public void setMttrMediumSeconds(long v) { this.mttrMediumSeconds = v; }
+    public void setMttrMediumSeconds(long v) { this.mttrMediumSeconds = threshold("mttrMediumSeconds", v); }
     public double getCfrElitePercent() { return cfrElitePercent; }
-    public void setCfrElitePercent(double v) { this.cfrElitePercent = v; }
+    public void setCfrElitePercent(double v) { this.cfrElitePercent = threshold("cfrElitePercent", v, 5.0, 100); }
     public double getCfrHighPercent() { return cfrHighPercent; }
-    public void setCfrHighPercent(double v) { this.cfrHighPercent = v; }
+    public void setCfrHighPercent(double v) { this.cfrHighPercent = threshold("cfrHighPercent", v, 10.0, 100); }
     public double getCfrMediumPercent() { return cfrMediumPercent; }
-    public void setCfrMediumPercent(double v) { this.cfrMediumPercent = v; }
+    public void setCfrMediumPercent(double v) { this.cfrMediumPercent = threshold("cfrMediumPercent", v, 15.0, 100); }
 }

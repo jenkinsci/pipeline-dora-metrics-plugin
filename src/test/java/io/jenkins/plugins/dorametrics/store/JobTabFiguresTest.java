@@ -73,8 +73,7 @@ class JobTabFiguresTest {
             }
             Files.deleteIfExists(db);
         }
-        System.out.printf("job tab figures: %d windows compared, %d with a lead time%n", compared, withLeadTime);
         assertTrue(compared > STORES * QUERIES / 2, "windows compared: " + compared);
-        assertTrue(withLeadTime > compared / 10, "windows with a lead time: " + withLeadTime);
+        assertTrue(withLeadTime > compared / 10, "windows with a lead time: " + withLeadTime + " of " + compared);
     }
 }

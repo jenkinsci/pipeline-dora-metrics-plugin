@@ -120,10 +120,8 @@ class StalledExportTest {
 
         // builds recorded while the client is stalled, starting between those still to come
         long[] held = writeAndCheckpoint(dir, "stalled", first);
-        System.out.println("stalled " + (csv ? "CSV" : "JSON") + " export, pages of " + pageSize + ": after " + WRITES
-                + " writes the log was " + held[1] + " bytes, checkpoint(TRUNCATE) busy=" + held[0] + ", log then "
-                + held[2] + " bytes");
-        assertEquals(0, held[0], "a stalled export holds no read, so the checkpoint finishes");
+        assertEquals(0, held[0], "a stalled export holds no read, so the checkpoint finishes, the log was " + held[1]
+                + " bytes after " + WRITES + " writes");
         assertEquals(0, held[2], "and the log is reset");
 
         release.countDown();

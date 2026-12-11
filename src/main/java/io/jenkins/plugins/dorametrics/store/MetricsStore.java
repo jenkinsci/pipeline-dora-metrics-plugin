@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import java.util.logging.Level;
@@ -77,6 +78,11 @@ public class MetricsStore {
      * not be covered by an empty new database.
      */
     private volatile boolean schemaReady;
+    /**
+     * Set when the stored author names could not be cleared as the store opened, for example on a
+     * file Jenkins could not write then. The first write that works afterwards tries once more.
+     */
+    private final AtomicBoolean authorNamesLeft = new AtomicBoolean();
 
     private MetricsStore() {
         File dbDir = databaseDirectory();
@@ -277,6 +283,10 @@ public class MetricsStore {
             throw e;
         }
         writeSucceeded();
+        if (authorNamesLeft.compareAndSet(true, false)) {
+            // tried once, so a clear that fails while writes work waits for the next start
+            clearCommitAuthors();
+        }
         return result;
     }
 
@@ -522,7 +532,9 @@ public class MetricsStore {
         }
         schemaReady = true;
         LOGGER.log(created ? Level.INFO : Level.FINE, "Pipeline DORA Metrics: database initialized");
-        clearCommitAuthors();
+        if (!clearCommitAuthors()) {
+            authorNamesLeft.set(true);
+        }
     }
 
     private static boolean hasBuildsTable(Connection conn) throws SQLException {
@@ -535,8 +547,10 @@ public class MetricsStore {
     /**
      * Clears the commit author names older releases stored. Nothing reads them. Runs on every
      * start, not once, because an older release run again after a downgrade writes them again.
+     *
+     * @return whether the clear went through
      */
-    private void clearCommitAuthors() {
+    private boolean clearCommitAuthors() {
         try {
             int cleared = write(conn -> {
                 try (Statement stmt = conn.createStatement()) {
@@ -546,8 +560,10 @@ public class MetricsStore {
             if (cleared > 0) {
                 LOGGER.info("Pipeline DORA Metrics: cleared the author names of " + cleared + " stored commits");
             }
+            return true;
         } catch (SQLException e) {
             logFailedWrite("Could not clear stored commit author names", e);
+            return false;
         }
     }
 

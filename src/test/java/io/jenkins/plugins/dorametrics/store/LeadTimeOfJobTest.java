@@ -60,12 +60,11 @@ class LeadTimeOfJobTest {
             }
             Files.deleteIfExists(db);
         }
-        System.out.printf("lead time by name: %d stores, %d queries compared, %d with lead times, %d different%n",
-                STORES, compared, withRows, differences.size());
         assertTrue(differences.isEmpty(), differences.size() + " differ, first: "
                 + differences.subList(0, Math.min(3, differences.size())));
         assertEquals((long) STORES * QUERIES, compared);
-        assertTrue(withRows > compared / 10, "enough queries should find lead times, found " + withRows);
+        assertTrue(withRows > compared / 10, "enough queries should find lead times, found " + withRows + " of "
+                + compared);
     }
 
     /** Whether the pattern a caller passes alongside the name lets that job through. */

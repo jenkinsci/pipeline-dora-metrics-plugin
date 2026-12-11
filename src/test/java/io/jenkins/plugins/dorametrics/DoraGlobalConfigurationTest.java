@@ -6,16 +6,23 @@ import hudson.util.FormValidation;
 import io.jenkins.plugins.dorametrics.dora.DoraCalculator;
 import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraBand;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import net.sf.json.JSONObject;
 import org.htmlunit.html.HtmlCheckBoxInput;
 import org.htmlunit.html.HtmlForm;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.LogRecorder;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+import org.kohsuke.stapler.StaplerRequest2;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.logging.Level;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -245,6 +252,130 @@ class DoraGlobalConfigurationTest {
 
         config.load();
         assertEquals(1, config.getDashboardTopN());
+    }
+
+    private static final String[] THRESHOLDS = {"dfEliteThreshold", "dfHighThreshold", "dfMediumThreshold",
+            "ltEliteSeconds", "ltHighSeconds", "ltMediumSeconds", "mttrEliteSeconds", "mttrHighSeconds",
+            "mttrMediumSeconds", "cfrElitePercent", "cfrHighPercent", "cfrMediumPercent"};
+
+    /** The most seconds a time threshold can hold and still be counted in milliseconds. */
+    private static final long MOST_SECONDS = Long.MAX_VALUE / 1000;
+
+    private static Map<String, Object> thresholds(DoraGlobalConfiguration c) {
+        Map<String, Object> v = new LinkedHashMap<>();
+        v.put("dfEliteThreshold", c.getDfEliteThreshold());
+        v.put("dfHighThreshold", c.getDfHighThreshold());
+        v.put("dfMediumThreshold", c.getDfMediumThreshold());
+        v.put("ltEliteSeconds", c.getLtEliteSeconds());
+        v.put("ltHighSeconds", c.getLtHighSeconds());
+        v.put("ltMediumSeconds", c.getLtMediumSeconds());
+        v.put("mttrEliteSeconds", c.getMttrEliteSeconds());
+        v.put("mttrHighSeconds", c.getMttrHighSeconds());
+        v.put("mttrMediumSeconds", c.getMttrMediumSeconds());
+        v.put("cfrElitePercent", c.getCfrElitePercent());
+        v.put("cfrHighPercent", c.getCfrHighPercent());
+        v.put("cfrMediumPercent", c.getCfrMediumPercent());
+        return v;
+    }
+
+    private static Map<String, Object> defaults() {
+        Map<String, Object> v = new LinkedHashMap<>();
+        v.put("dfEliteThreshold", 1.0);
+        v.put("dfHighThreshold", 0.142);
+        v.put("dfMediumThreshold", 0.033);
+        v.put("ltEliteSeconds", 86400L);
+        v.put("ltHighSeconds", 604800L);
+        v.put("ltMediumSeconds", 2592000L);
+        v.put("mttrEliteSeconds", 3600L);
+        v.put("mttrHighSeconds", 86400L);
+        v.put("mttrMediumSeconds", 604800L);
+        v.put("cfrElitePercent", 5.0);
+        v.put("cfrHighPercent", 10.0);
+        v.put("cfrMediumPercent", 15.0);
+        return v;
+    }
+
+    @Test
+    void theFormStoresTheDefaultOrTheCapForAThresholdTheBandsCannotUse() throws Exception {
+        Map<String, Object> capped = new LinkedHashMap<>();
+        for (String field : THRESHOLDS) {
+            // deploys a day have no cap
+            capped.put(field, field.endsWith("Seconds") ? (Object) MOST_SECONDS
+                    : field.endsWith("Percent") ? (Object) 100.0 : (Object) 1e30);
+        }
+        for (String input : new String[] {"NaN", "Infinity", "-Infinity", "1e30"}) {
+            JSONObject json = new JSONObject();
+            for (String field : THRESHOLDS) {
+                json.put(field, input);
+            }
+            config.configure((StaplerRequest2) null, json);
+            assertEquals(input.equals("1e30") ? capped : defaults(), thresholds(config), "posted " + input);
+        }
+
+        JSONObject json = new JSONObject();
+        json.put("cfrMediumPercent", "NaN");
+        config.configure((StaplerRequest2) null, json);
+        File file = new File(j.jenkins.getRootDir(), DoraGlobalConfiguration.class.getName() + ".xml");
+        String saved = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+        assertTrue(saved.contains("<cfrMediumPercent>15.0</cfrMediumPercent>"), saved);
+    }
+
+    @Test
+    void theFormSavesTheMaximumTimeAsItIsAndCapsOneMoreWithAWarning() throws Exception {
+        for (String posted : new String[] {"9223372036854775", "9223372036854776"}) {
+            JSONObject json = new JSONObject();
+            for (String field : THRESHOLDS) {
+                if (field.endsWith("Seconds")) json.put(field, posted);
+            }
+            try (LogRecorder logs = new LogRecorder().record(DoraGlobalConfiguration.class, Level.WARNING).capture(20)) {
+                config.configure((StaplerRequest2) null, json);
+                for (Map.Entry<String, Object> stored : thresholds(config).entrySet()) {
+                    if (stored.getKey().endsWith("Seconds")) assertEquals(MOST_SECONDS, stored.getValue(), stored.getKey());
+                }
+                List<String> warnings = logs.getMessages();
+                if (posted.equals("9223372036854775")) {
+                    assertEquals(List.of(), warnings, "the maximum is kept as it is");
+                } else {
+                    assertEquals(6, warnings.size(), warnings.toString());
+                    assertTrue(warnings.stream().allMatch(w -> w.contains(" 9223372036854776 is above the maximum")),
+                            warnings.toString());
+                }
+            }
+        }
+    }
+
+    @Test
+    void aSavedFileWithThresholdsTheBandsCannotUseIsReadAsDefaultsOrCaps() throws Exception {
+        config.save();
+        File file = new File(j.jenkins.getRootDir(), DoraGlobalConfiguration.class.getName() + ".xml");
+        String root = DoraGlobalConfiguration.class.getName();
+        Files.writeString(file.toPath(), "<?xml version='1.1' encoding='UTF-8'?>\n<" + root + ">\n"
+                + "  <cfrMediumPercent>NaN</cfrMediumPercent>\n"
+                + "  <dfHighThreshold>Infinity</dfHighThreshold>\n"
+                + "  <cfrElitePercent>-Infinity</cfrElitePercent>\n"
+                + "  <ltEliteSeconds>NaN</ltEliteSeconds>\n"
+                + "  <ltHighSeconds>99999999999999999999</ltHighSeconds>\n"
+                + "  <ltMediumSeconds>86400.0</ltMediumSeconds>\n"
+                + "  <mttrEliteSeconds>-5</mttrEliteSeconds>\n"
+                + "  <mttrMediumSeconds>" + Long.MAX_VALUE + "</mttrMediumSeconds>\n"
+                + "  <retentionDays>90</retentionDays>\n</" + root + ">\n", StandardCharsets.UTF_8);
+
+        try (LogRecorder logs = new LogRecorder().record(DoraGlobalConfiguration.class, Level.WARNING).capture(20)) {
+            config.load();
+            Map<String, Object> expected = defaults();
+            expected.put("mttrEliteSeconds", 0L);
+            expected.put("mttrMediumSeconds", MOST_SECONDS);
+            assertEquals(expected, thresholds(config));
+            assertEquals(90, config.getRetentionDays(), "the rest of the file is read");
+
+            // one warning for each value replaced; a time a long cannot hold, or not a whole number, is not read at all
+            List<String> warnings = logs.getMessages();
+            assertEquals(5, warnings.size(), warnings.toString());
+            for (String field : new String[] {"cfrMediumPercent", "dfHighThreshold", "cfrElitePercent",
+                    "mttrEliteSeconds", "mttrMediumSeconds"}) {
+                assertTrue(warnings.stream().anyMatch(w -> w.contains(field)), field + " in " + warnings);
+            }
+        }
     }
 
     @Test

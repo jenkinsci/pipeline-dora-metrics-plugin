@@ -132,9 +132,9 @@ public class DoraCalculator {
             return new DoraMetric("Lead Time for Changes", "N/A", DoraBand.NONE, 0);
         }
 
-        double ltElite = config != null ? config.getLtEliteSeconds() * 1000 : 86400L * 1000;
-        double ltHigh = config != null ? config.getLtHighSeconds() * 1000 : 604800L * 1000;
-        double ltMedium = config != null ? config.getLtMediumSeconds() * 1000 : 2592000L * 1000;
+        double ltElite = config != null ? config.getLtEliteSeconds() * 1000.0 : 86400L * 1000;
+        double ltHigh = config != null ? config.getLtHighSeconds() * 1000.0 : 604800L * 1000;
+        double ltMedium = config != null ? config.getLtMediumSeconds() * 1000.0 : 2592000L * 1000;
 
         DoraBand band = avgMs < ltElite ? DoraBand.ELITE
                 : avgMs < ltHigh ? DoraBand.HIGH
@@ -167,9 +167,9 @@ public class DoraCalculator {
 
         double avgMs = restoreTimes.stream().mapToLong(Long::longValue).average().orElse(0);
 
-        double mttrElite = config != null ? config.getMttrEliteSeconds() * 1000 : 3600L * 1000;
-        double mttrHigh = config != null ? config.getMttrHighSeconds() * 1000 : 86400L * 1000;
-        double mttrMedium = config != null ? config.getMttrMediumSeconds() * 1000 : 604800L * 1000;
+        double mttrElite = config != null ? config.getMttrEliteSeconds() * 1000.0 : 3600L * 1000;
+        double mttrHigh = config != null ? config.getMttrHighSeconds() * 1000.0 : 86400L * 1000;
+        double mttrMedium = config != null ? config.getMttrMediumSeconds() * 1000.0 : 604800L * 1000;
 
         DoraBand band = avgMs < mttrElite ? DoraBand.ELITE
                 : avgMs < mttrHigh ? DoraBand.HIGH
