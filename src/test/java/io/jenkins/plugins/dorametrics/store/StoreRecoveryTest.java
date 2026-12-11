@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -83,6 +84,101 @@ class StoreRecoveryTest {
         assertTrue(store.insertBuild("app", 2, 2000, 10, "SUCCESS", "SCM", "main") > 0);
         assertEquals(0, count(dir, "SELECT COUNT(author) FROM commits"), "the names go as they do at startup");
         assertEquals(1, count(dir, "SELECT COUNT(*) FROM commits"));
+    }
+
+    @Test
+    void authorNamesTheClearAtStartupMissedAreClearedByTheFirstWriteThatWorks() throws Exception {
+        Path dir = tmp.resolve("missed-at-startup");
+        long id = buildWithNamedCommits(dir, "c1", "c2");
+        keepAuthorNames(dir);
+        try (LogRecorder logs = new LogRecorder().record(MetricsStore.class, Level.FINE).capture(100)) {
+            MetricsStore store = TestStores.at(dir);
+            assertEquals(List.of(Level.WARNING), levelsOf(logs, "Could not clear stored commit author names"),
+                    "the clear at startup failed");
+            assertEquals(2, count(dir, "SELECT COUNT(author) FROM commits"));
+
+            stopKeepingAuthorNames(dir);
+            assertTrue(store.insertBuild("app", 2, 2000, 10, "SUCCESS", "SCM", "main") > 0);
+
+            assertEquals(0, count(dir, "SELECT COUNT(author) FROM commits"), "cleared without a restart");
+            assertEquals(2, count(dir, "SELECT COUNT(*) FROM commits"), "the commits themselves stay");
+
+            insertNamedCommit(dir, id, "c3");
+            assertTrue(store.insertBuild("app", 3, 3000, 10, "SUCCESS", "SCM", "main") > 0);
+            assertEquals(1, count(dir, "SELECT COUNT(author) FROM commits"),
+                    "the clear ran once, it does not run again on every write");
+            assertEquals(List.of(Level.INFO), levelsOf(logs,
+                    "Pipeline DORA Metrics: cleared the author names of 2 stored commits"),
+                    "logged once, when it cleared");
+        }
+    }
+
+    @Test
+    void authorNamesInADatabaseThatCouldNotBeWrittenAtStartupAreClearedOnceItCan() throws Exception {
+        Path dir = tmp.resolve("read-only-file");
+        long id = buildWithNamedCommits(dir, "c1", "c2");
+        // a file Jenkins cannot write in a folder it can: the schema is there, so the store still opens
+        assertTrue(dir.resolve("metrics.db").toFile().setWritable(false));
+        assumeFalse(Files.isWritable(dir.resolve("metrics.db")), "this user writes read-only files, as root does");
+        try (LogRecorder logs = new LogRecorder().record(MetricsStore.class, Level.FINE).capture(100)) {
+            MetricsStore store = TestStores.at(dir);
+            assertEquals(List.of(Level.FINE), levelsOf(logs, "Pipeline DORA Metrics: database initialized"),
+                    "the store opened");
+            assertNotNull(store.health().writeOutage(), "but could not clear the names");
+            assertEquals("SQLITE_READONLY", store.health().writeOutage().code);
+            assertEquals(-1, store.insertBuild("app", 2, 2000, 10, "SUCCESS", "SCM", "main"));
+            assertEquals(-1, store.insertBuild("app", 3, 3000, 10, "SUCCESS", "SCM", "main"));
+            assertEquals(2, count(dir, "SELECT COUNT(author) FROM commits"));
+
+            makeWritable(dir);
+            assertTrue(store.insertBuild("app", 4, 4000, 10, "SUCCESS", "SCM", "main") > 0);
+
+            assertEquals(0, count(dir, "SELECT COUNT(author) FROM commits"), "cleared without a restart");
+            assertEquals(2, count(dir, "SELECT COUNT(*) FROM commits"), "the commits themselves stay");
+            assertNull(store.health().writeOutage());
+
+            insertNamedCommit(dir, id, "c3");
+            assertTrue(store.insertBuild("app", 5, 5000, 10, "SUCCESS", "SCM", "main") > 0);
+            assertEquals(1, count(dir, "SELECT COUNT(author) FROM commits"),
+                    "the clear ran once, it does not run again on every write");
+
+            assertEquals(List.of(Level.INFO), levelsOf(logs,
+                    "Pipeline DORA Metrics: cleared the author names of 2 stored commits"),
+                    "logged once, when it cleared");
+            assertEquals(List.of(Level.FINE), levelsOf(logs, "Could not clear stored commit author names"),
+                    "not tried again while the file could not be written");
+            assertTrue(logs.getMessages().contains("Pipeline DORA Metrics: the database can be written to again, after "
+                    + "3 failed writes; 2 builds were not recorded, Import history on the dashboard adds the ones "
+                    + "Jenkins still keeps"), logs.getMessages().toString());
+            List<LogRecord> loud = new ArrayList<>();
+            for (LogRecord r : logs.getRecords()) {
+                if (r.getLevel().intValue() >= Level.WARNING.intValue()) {
+                    loud.add(r);
+                }
+            }
+            assertEquals(1, loud.size(), "one warning for the outage, nothing more: " + logs.getMessages());
+        } finally {
+            makeWritable(dir);
+        }
+    }
+
+    @Test
+    void aClearThatStillFailsOnceWritesWorkIsTriedOnceMoreNotOnEveryWrite() throws Exception {
+        Path dir = tmp.resolve("refused");
+        buildWithNamedCommits(dir, "c1", "c2");
+        // something in the file refuses the clear itself, while builds are still written
+        keepAuthorNames(dir);
+        try (LogRecorder logs = new LogRecorder().record(MetricsStore.class, Level.FINE).capture(100)) {
+            MetricsStore store = TestStores.at(dir);
+            for (int n = 2; n <= 5; n++) {
+                assertTrue(store.insertBuild("app", n, n * 1000L, 10, "SUCCESS", "SCM", "main") > 0);
+            }
+
+            assertEquals(2, count(dir, "SELECT COUNT(author) FROM commits"), "the trigger kept them");
+            assertEquals(List.of(Level.WARNING, Level.WARNING),
+                    levelsOf(logs, "Could not clear stored commit author names"),
+                    "tried when the store opened and after the first write that worked, then left to the next start");
+        }
     }
 
     @Test
@@ -294,6 +390,48 @@ class StoreRecoveryTest {
             }
         }
         return levels;
+    }
+
+    /** A database in {@code dir} with one build whose commits carry author names, as older releases wrote them. */
+    private static long buildWithNamedCommits(Path dir, String... shas) throws Exception {
+        Files.createDirectories(dir);
+        MetricsStore older = TestStores.at(dir);
+        long id = older.insertBuild("app", 1, 1000, 10, "SUCCESS", "SCM", "main");
+        older.close();
+        for (String sha : shas) {
+            insertNamedCommit(dir, id, sha);
+        }
+        try (Connection c = DriverManager.getConnection(url(dir)); Statement s = c.createStatement()) {
+            s.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        Files.deleteIfExists(dir.resolve("metrics.db-wal"));
+        Files.deleteIfExists(dir.resolve("metrics.db-shm"));
+        assertEquals(shas.length, count(dir, "SELECT COUNT(author) FROM commits"), "the names are there to begin with");
+        return id;
+    }
+
+    /** A trigger that makes the clear fail, as a file Jenkins cannot write does, for any user, root included. */
+    private static void keepAuthorNames(Path dir) throws SQLException {
+        try (Connection c = DriverManager.getConnection(url(dir)); Statement s = c.createStatement()) {
+            s.execute("CREATE TRIGGER keep_authors BEFORE UPDATE OF author ON commits"
+                    + " BEGIN SELECT RAISE(ABORT, 'kept'); END");
+        }
+    }
+
+    private static void stopKeepingAuthorNames(Path dir) throws SQLException {
+        try (Connection c = DriverManager.getConnection(url(dir)); Statement s = c.createStatement()) {
+            s.execute("DROP TRIGGER keep_authors");
+        }
+    }
+
+    private static void insertNamedCommit(Path dir, long buildId, String sha) throws SQLException {
+        try (Connection c = DriverManager.getConnection(url(dir));
+             PreparedStatement ps = c.prepareStatement(
+                     "INSERT INTO commits (build_id, commit_sha, author, timestamp) VALUES (?, ?, 'Test Author', 500)")) {
+            ps.setLong(1, buildId);
+            ps.setString(2, sha);
+            ps.executeUpdate();
+        }
     }
 
     private static void makeWritable(Path dir) {

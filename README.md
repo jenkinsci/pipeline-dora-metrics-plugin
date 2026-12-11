@@ -159,7 +159,7 @@ A `RunListener` records every build of a tracked job when it finishes, Pipeline 
 - Duration and result of each pipeline stage that ran. The result is SUCCESS, UNSTABLE, FAILURE, ABORTED or NOT_BUILT. A stage Declarative skipped is not recorded, and a parallel branch holding just one stage is recorded once, as that stage
 - Commit id and time, for lead time. Author names are not kept
 
-Author names an older release stored are cleared the first time the plugin opens its database after Jenkins starts, such as to record a build, show the dashboard or run its hourly task. SQLite can keep their bytes in the file until it reuses that space. To remove them at once, stop Jenkins and run `sqlite3 metrics.db 'VACUUM;'` in the folder that holds it.
+Author names an older release stored are cleared the first time the plugin opens its database after Jenkins starts, such as to record a build, show the dashboard or run its hourly task. If the database cannot be written then, the first write that works afterwards clears them, without a restart. If that fails too, they wait for the next start. SQLite can keep their bytes in the file until it reuses that space. To remove them at once, stop Jenkins and run `sqlite3 metrics.db 'VACUUM;'` in the folder that holds it.
 
 **Storage:** about 0.5 KB per build with five stages and two commits, measured on a compacted database of 1,538 builds. Stages and commits are most of it, so a build without them takes less. 100 builds a day come to about 18 MB a year.
 
