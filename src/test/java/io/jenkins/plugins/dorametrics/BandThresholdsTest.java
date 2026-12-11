@@ -88,7 +88,7 @@ class BandThresholdsTest {
 
     @Test
     void anUntouchedInstallDoesNotShowTheThresholdsAsEdited() throws Exception {
-        HtmlPage page = j.createWebClient().goTo("configure");
+        HtmlPage page = j.createWebClient().withJavaScriptEnabled(false).goTo("configure");
         for (DomElement info : page.getElementsByTagName("div")) {
             if (info.getAttribute("class").contains("advanced-customized-fields-info")) {
                 String fields = info.getAttribute("data-customized-fields");
@@ -100,7 +100,7 @@ class BandThresholdsTest {
 
     @Test
     void fractionalThresholdsCanBeEntered() throws Exception {
-        HtmlPage page = j.createWebClient().goTo("configure");
+        HtmlPage page = j.createWebClient().withJavaScriptEnabled(false).goTo("configure");
         for (String field : new String[] {"dfEliteThreshold", "dfHighThreshold", "dfMediumThreshold",
                 "cfrElitePercent", "cfrHighPercent", "cfrMediumPercent"}) {
             DomElement input = page.getElementsByName("_." + field).get(0);
