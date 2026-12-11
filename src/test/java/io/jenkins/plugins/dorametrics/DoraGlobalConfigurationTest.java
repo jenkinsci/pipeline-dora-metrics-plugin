@@ -3,6 +3,9 @@ package io.jenkins.plugins.dorametrics;
 import hudson.ExtensionList;
 import hudson.diagnosis.OldDataMonitor;
 import hudson.util.FormValidation;
+import io.jenkins.plugins.dorametrics.dora.DoraCalculator;
+import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraBand;
+import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import org.htmlunit.html.HtmlCheckBoxInput;
 import org.htmlunit.html.HtmlForm;
 import org.junit.jupiter.api.BeforeEach;
@@ -166,9 +169,23 @@ class DoraGlobalConfigurationTest {
     }
 
     @Test
-    void doraThresholdsCustomizable() {
+    void doraThresholdsCustomizable() throws Exception {
+        // two deploys a day for ten days, Elite with the default of 1 a day
+        MetricsStore.setInstance(null);
+        MetricsStore store = MetricsStore.getInstance();
+        long day = 86_400_000L;
+        long to = System.currentTimeMillis();
+        long from = to - 10 * day;
+        for (int i = 0; i < 20; i++) {
+            store.insertBuild("app", i + 1, from + i * day / 2 + 60_000, 60_000, "SUCCESS", "SCM", "main");
+        }
+        assertEquals(DoraBand.ELITE, new DoraCalculator().deploymentFrequency(from, to, ".*").band);
+
         config.setDfEliteThreshold(10.0);
-        assertEquals(10.0, config.getDfEliteThreshold(), 0.001);
+        // saved from the System page, the calculator the dashboard and the API use rates against it
+        j.configRoundtrip();
+        assertEquals(10.0, DoraGlobalConfiguration.get().getDfEliteThreshold(), 0.001);
+        assertEquals(DoraBand.HIGH, new DoraCalculator().deploymentFrequency(from, to, ".*").band);
         config.setDfEliteThreshold(1.0); // reset
     }
 

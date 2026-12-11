@@ -76,4 +76,28 @@ class JobTabTest {
         assertEquals(overview.rawValue, tab.rawValue, 0.0);
         assertEquals(overview.displayValue, tab.displayValue);
     }
+
+    @Test
+    void theTabCountsAndTimesTheJobsBuildsOfThirtyDays() throws Exception {
+        MetricsStore.setInstance(null);
+        MetricsStore store = MetricsStore.getInstance();
+        FreeStyleProject app = j.createFreeStyleProject("app");
+        long second = 1000L;
+        long day = 86_400_000L;
+        long now = System.currentTimeMillis();
+        // left out: the same job 31 days ago, and another job whose name starts the same
+        store.insertBuild("app", 1, now - 31 * day, 3 * 3600 * second, "SUCCESS", "SCM", "main");
+        store.insertBuild("app-blue", 1, now - 5 * day, 2 * 3600 * second, "FAILURE", "SCM", "main");
+        store.insertBuild("app", 2, now - 10 * day, 60 * second, "SUCCESS", "SCM", "main");
+        store.insertBuild("app", 3, now - 9 * day, 95 * second, "SUCCESS", "SCM", "main");
+        store.insertBuild("app", 4, now - 8 * day, 150 * second, "FAILURE", "SCM", "main");
+        store.insertBuild("app", 5, now - 7 * day, 270 * second, "UNSTABLE", "SCM", "main");
+        store.insertBuild("app", 6, now - 6 * day, 360 * second, "ABORTED", "SCM", "main");
+
+        JobMetricsAction tab = app.getAction(JobMetricsAction.class);
+        assertEquals(5, tab.getTotalBuilds(), "every build of the 30 days, whatever its result");
+        assertEquals(2, tab.getSuccessfulBuilds());
+        assertEquals(1, tab.getFailedBuilds(), "unstable and aborted are not failures");
+        assertEquals("3m 7s", tab.getAvgDurationFormatted(), "935 s over 5 builds");
+    }
 }
