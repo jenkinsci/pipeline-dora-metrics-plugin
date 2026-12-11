@@ -617,13 +617,15 @@ class DoraMcpToolsTest {
             try (McpTestClient client = mcp(transport, "admin")) {
                 for (String tool : TOOLS.keySet()) {
                     assertSameAsRest(client, "admin", tool, args("days", 7, "tz", "UTC"), transport.toString());
-                    for (Object bad : new Object[] {"abc", "7d"}) {
+                    for (Object bad : new Object[] {"abc", "7d", 7.5, "7.5"}) {
                         assertRefused(client.callResponse(tool, args("days", bad)), transport + " " + tool + " days " + bad);
                     }
                 }
                 for (String tool : new String[] {"getDoraPipelineRankings", "getDoraStageRankings"}) {
                     assertSameAsRest(client, "admin", tool, args("days", 7, "limit", 2), transport.toString());
-                    assertRefused(client.callResponse(tool, args("limit", "all")), transport + " " + tool + " limit all");
+                    for (Object bad : new Object[] {"all", 2.5, "2.5"}) {
+                        assertRefused(client.callResponse(tool, args("limit", bad)), transport + " " + tool + " limit " + bad);
+                    }
                 }
             }
         }
