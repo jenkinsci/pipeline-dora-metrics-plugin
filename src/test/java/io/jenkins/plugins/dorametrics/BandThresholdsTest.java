@@ -5,19 +5,26 @@ import io.jenkins.plugins.dorametrics.dora.DoraCalculator;
 import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraBand;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import org.htmlunit.html.DomElement;
+import org.htmlunit.html.HtmlForm;
 import org.htmlunit.html.HtmlPage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.LogRecorder;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.logging.Level;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The default bands follow the 2024 DORA report, the form accepts the fractional deploy
  * frequency thresholds it ships with, and an untouched install does not show them as edited.
+ * Every threshold field is checked, a time too long to count is capped when saved, and the
+ * largest time allowed is saved as it is.
  */
 @WithJenkins
 class BandThresholdsTest {
@@ -106,6 +113,43 @@ class BandThresholdsTest {
             DomElement input = page.getElementsByName("_." + field).get(0);
             assertEquals("any", input.getAttribute("step"), field + " must accept decimals");
         }
+    }
+
+    @Test
+    void aTimeTooLongToCountIsCappedWhenSavedFromTheSystemPage() throws Exception {
+        HtmlForm form = j.createWebClient().goTo("configure").getFormByName("config");
+        form.getInputByName("_.ltEliteSeconds").setValue("1e30");
+        j.submit(form);
+        assertEquals(Long.MAX_VALUE / 1000, DoraGlobalConfiguration.get().getLtEliteSeconds(),
+                "the most seconds that can still be counted in milliseconds");
+    }
+
+    @Test
+    void theMaximumTimeSurvivesAnUnchangedSaveOfTheSystemPage() throws Exception {
+        long most = Long.MAX_VALUE / 1000;
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        config.setLtMediumSeconds(most);
+        config.setMttrMediumSeconds(most);
+        HtmlForm form = j.createWebClient().goTo("configure").getFormByName("config");
+        try (LogRecorder logs = new LogRecorder().record(DoraGlobalConfiguration.class, Level.WARNING).capture(20)) {
+            j.submit(form);
+            assertEquals(List.of(), logs.getMessages(), "an unchanged save replaces nothing");
+        }
+        assertEquals(most, DoraGlobalConfiguration.get().getLtMediumSeconds());
+        assertEquals(most, DoraGlobalConfiguration.get().getMttrMediumSeconds());
+    }
+
+    @Test
+    void everyThresholdOnTheSystemPageIsChecked() throws Exception {
+        HtmlPage page = j.createWebClient().withJavaScriptEnabled(false).goTo("configure");
+        List<String> unchecked = new ArrayList<>();
+        for (String field : new String[] {"dfEliteThreshold", "dfHighThreshold", "dfMediumThreshold",
+                "ltEliteSeconds", "ltHighSeconds", "ltMediumSeconds", "mttrEliteSeconds", "mttrHighSeconds",
+                "mttrMediumSeconds", "cfrElitePercent", "cfrHighPercent", "cfrMediumPercent"}) {
+            DomElement input = page.getElementsByName("_." + field).get(0);
+            if (!input.getAttribute("class").contains("validated")) unchecked.add(field);
+        }
+        assertEquals(List.of(), unchecked);
     }
 
     @Test

@@ -11,7 +11,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import static io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraBand.ELITE;
@@ -23,8 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Band thresholds someone changed. Each metric is put a step to each side of every changed
  * threshold and rated with the defaults and with the changed thresholds, so the band moves
- * where the new threshold is and the default one is not. Needs no Jenkins: the settings are
- * made without a saved file to load.
+ * where the new threshold is and the default one is not. A threshold that is not a number, or a
+ * time too long to count in milliseconds, rates by the default or the cap, and every form check
+ * refuses it. Needs no Jenkins: the settings are made without a saved file to load.
  */
 class CustomThresholdsTest {
 
@@ -141,6 +145,143 @@ class CustomThresholdsTest {
         assertEquals(FormValidation.Kind.OK, form.doCheckCfrMediumPercent("37.5").kind);
         assertEquals(FormValidation.Kind.OK, form.doCheckCfrMediumPercent("100").kind);
         assertEquals(FormValidation.Kind.OK, form.doCheckCfrMediumPercent("").kind);
+    }
+
+    private static final String[] THRESHOLDS = {"dfEliteThreshold", "dfHighThreshold", "dfMediumThreshold",
+            "ltEliteSeconds", "ltHighSeconds", "ltMediumSeconds", "mttrEliteSeconds", "mttrHighSeconds",
+            "mttrMediumSeconds", "cfrElitePercent", "cfrHighPercent", "cfrMediumPercent"};
+
+    /** The defaults, in the order of {@link #THRESHOLDS}. */
+    private static final String[] DEFAULTS = {"1", "0.142", "0.033", "86400", "604800", "2592000",
+            "3600", "86400", "604800", "5", "10", "15"};
+
+    @Test
+    void noThresholdCheckTakesWhatIsNotANumber() throws Exception {
+        DoraGlobalConfiguration form = settings();
+        List<String> wrong = new ArrayList<>();
+        for (String field : THRESHOLDS) {
+            for (String value : new String[] {"NaN", "Infinity", "-Infinity", "1e400", " NaN "}) {
+                FormValidation answer = check(form, field, value);
+                if (answer == null) {
+                    wrong.add(field + " has no check");
+                    break;
+                }
+                if (answer.kind != FormValidation.Kind.ERROR || !"Must be a number".equals(answer.getMessage())) {
+                    wrong.add(field + " [" + value + "] " + answer.kind + " " + answer.getMessage());
+                }
+            }
+        }
+        assertEquals(List.of(), wrong);
+    }
+
+    @Test
+    void everyThresholdCheckTakesItsDefaultAndRefusesWhatTheBandsCannotUse() throws Exception {
+        DoraGlobalConfiguration form = settings();
+        List<String> wrong = new ArrayList<>();
+        for (int i = 0; i < THRESHOLDS.length; i++) {
+            String field = THRESHOLDS[i];
+            FormValidation byDefault = check(form, field, DEFAULTS[i]);
+            if (byDefault == null) {
+                wrong.add(field + " has no check");
+                continue;
+            }
+            if (byDefault.kind != FormValidation.Kind.OK) wrong.add(field + " refuses its default " + DEFAULTS[i]);
+            if (check(form, field, "").kind != FormValidation.Kind.OK) wrong.add(field + " refuses an empty field");
+            if (check(form, field, "-1").kind != FormValidation.Kind.ERROR) wrong.add(field + " takes -1");
+            if (field.endsWith("Seconds")) {
+                // more seconds than a long can count in milliseconds
+                for (String tooLong : new String[] {"1e16", "1e30", "9223372036854775807"}) {
+                    FormValidation answer = check(form, field, tooLong);
+                    if (answer.kind != FormValidation.Kind.ERROR) wrong.add(field + " takes " + tooLong);
+                }
+            }
+        }
+        assertEquals(List.of(), wrong);
+    }
+
+    @Test
+    void aTimeCheckTakesTheMaximumAndRefusesOneMore() throws Exception {
+        DoraGlobalConfiguration form = settings();
+        List<String> wrong = new ArrayList<>();
+        for (String field : THRESHOLDS) {
+            if (!field.endsWith("Seconds")) continue;
+            // 9223372036854775 is more than a double holds exactly, so these must be read as whole numbers
+            FormValidation atMost = check(form, field, "9223372036854775");
+            if (atMost.kind != FormValidation.Kind.OK) wrong.add(field + " refuses the maximum: " + atMost.getMessage());
+            FormValidation oneMore = check(form, field, "9223372036854776");
+            if (oneMore.kind != FormValidation.Kind.ERROR
+                    || !"Must be at most 9223372036854775".equals(oneMore.getMessage())) {
+                wrong.add(field + " takes one more than the maximum: " + oneMore.kind);
+            }
+        }
+        assertEquals(List.of(), wrong);
+    }
+
+    @Test
+    void aMediumChangeFailureRateSetToNaNWithoutTheFormRatesByItsDefault() {
+        DoraGlobalConfiguration changed = settings();
+        changed.setCfrMediumPercent(Double.NaN);
+        failures(2, MEDIUM, MEDIUM, changed);  // 12.5%, Medium is 15% or less by default
+    }
+
+    @Test
+    void aHighDeploymentFrequencySetToNaNWithoutTheFormRatesByItsDefault() {
+        DoraGlobalConfiguration changed = settings();
+        changed.setDfHighThreshold(Double.NaN);
+        deploys(4, HIGH, HIGH, changed);  // 0.25 a day, High is 0.142 or more by default
+    }
+
+    @Test
+    void anEliteLeadTimeOfTheLongMaximumDoesNotOverflow() {
+        DoraGlobalConfiguration set = settings();
+        set.setLtEliteSeconds(Long.MAX_VALUE);
+        leadTime(HOUR, ELITE, ELITE, set);
+        // a value that reaches the calculator without the setter, as from a subclass
+        DoraGlobalConfiguration returned = new DoraGlobalConfiguration() {
+            @Override
+            public synchronized void load() {
+            }
+
+            @Override
+            public long getLtEliteSeconds() {
+                return Long.MAX_VALUE;
+            }
+        };
+        leadTime(HOUR, ELITE, ELITE, returned);
+    }
+
+    @Test
+    void aMediumTimeToRestoreOfTheLongMaximumDoesNotOverflow() {
+        DoraGlobalConfiguration set = settings();
+        set.setMttrMediumSeconds(Long.MAX_VALUE);
+        restore(8 * DAY, LOW, MEDIUM, set);  // Medium is under a week by default
+        DoraGlobalConfiguration returned = new DoraGlobalConfiguration() {
+            @Override
+            public synchronized void load() {
+            }
+
+            @Override
+            public long getMttrMediumSeconds() {
+                return Long.MAX_VALUE;
+            }
+        };
+        restore(8 * DAY, LOW, MEDIUM, returned);
+    }
+
+    /**
+     * Asks the check of a field, found by the name Stapler wires to the form, with only the
+     * value filled in. Null when the field has no check.
+     */
+    private static FormValidation check(DoraGlobalConfiguration form, String field, String value) throws Exception {
+        String name = "doCheck" + Character.toUpperCase(field.charAt(0)) + field.substring(1);
+        for (Method method : DoraGlobalConfiguration.class.getMethods()) {
+            if (method.getName().equals(name)) {
+                Object[] args = new Object[method.getParameterCount()];
+                args[0] = value;
+                return (FormValidation) method.invoke(form, args);
+            }
+        }
+        return null;
     }
 
     private String nextJob(String metric) {
