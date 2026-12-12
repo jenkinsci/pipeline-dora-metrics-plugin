@@ -11,10 +11,12 @@ A Jenkins plugin that works out the four DORA metrics and other pipeline metrics
 Named and grouped as in [DORA's guide to the metrics](https://dora.dev/guides/dora-metrics/). The dashboard and the job tab show the first three under Throughput and Change Fail Rate under Instability.
 
 - Deployment Frequency: successful builds of tracked jobs per day of the period, leaving out the days older than Data Retention
-- Change Lead Time: from the earliest commit since the job's previous successful build to the end of the next successful build
-- Failed Deployment Recovery Time: from the start of a job's first failed build to the end of the first newer build that passed. As on the job page, the newest finished build decides, so a failure that finishes after a newer build has passed does not count, and an older build that passes late does not end a newer failure. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted. DORA called it time to restore, or MTTR, before its 2023 report
+- Change Lead Time: the median time from the earliest commit since the job's previous successful build to the end of the next successful build
+- Failed Deployment Recovery Time: the median time from the start of a job's first failed build to the end of the first newer build that passed. As on the job page, the newest finished build decides, so a failure that finishes after a newer build has passed does not count, and an older build that passes late does not end a newer failure. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted. DORA called it time to restore, or MTTR, before its 2023 report
 - Change Fail Rate: failed builds as a share of successful, unstable and failed ones. Builds that were aborted or not built are left out
 - Each one rated Elite, High, Medium or Low against thresholds you can change
+
+Both times are medians, so a few very long ones do not decide the figure. With an even count the median is the mean of the middle two. The REST API gives the mean as well.
 
 DORA has a fifth metric, Deployment Rework Rate, the share of deployments that were not planned and were made because of an incident in production. Jenkins cannot tell whether a deployment was planned or what caused it, and counting failed deployments again would only repeat Change Fail Rate, so the plugin leaves it out.
 
@@ -22,7 +24,7 @@ Every successful build of a tracked job counts as a deployment. With the default
 
 Deployment Frequency counts the days the history import did not reach as days without deployments. Import more history to cover a longer period. Raising Data Retention does not bring back the builds it already deleted, but **Import history** adds the ones Jenkins still keeps, as far back as **Build History Import (days)**.
 
-Change Lead Time is worked out per job from that job's own changelogs. A deploy job that does not check out the code has no commits, so it counts as deployments but adds no lead time, and lead time comes from the tracked job that checked the change out.
+Change Lead Time is worked out per job from that job's own changelogs. A deploy job that does not check out the code has no commits, so it counts as deployments but adds no lead time, and lead time comes from the tracked job that checked the change out. A lead time below zero, from a commit dated after its build ended, is left out.
 
 **Build History Import**
 - Imports builds already on disk, once, the first time the plugin runs, so a new install is not an empty dashboard
@@ -108,7 +110,8 @@ never zeros or an empty list. The answer is the same for every user and names no
 once the alert under Manage Jenkins is gone.
 
 In `overview` the metrics are under `deployment_frequency`, `lead_time`, `mttr` and `change_failure_rate`, and each
-one's `name` is the name the dashboard shows.
+one's `name` is the name the dashboard shows. `lead_time` and `mttr` give the median in `raw_value` and the mean of
+the same times in `mean_ms`, both in milliseconds. `mean_ms` is null when `raw_value` is.
 
 A metric with nothing to measure has `value` and `band` `N/A` and a `raw_value` of null, never 0, since 0 is a real
 Change Lead Time, Failed Deployment Recovery Time or Change Fail Rate. Deployment Frequency has nothing to measure
@@ -117,7 +120,8 @@ it N/A too. Builds that all failed still rate it Low. The dashboard cards and th
 `from` and `to` range it is per calendar day of the range, so a day of 23 or 25 hours counts as one.
 
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
-format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds.
+format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds. Its
+`lead_time_ms` and `restore_time_ms` are that day's medians.
 
 `export` reads the builds 1000 at a time and sends each 1000 before it reads the next, so a long period takes little
 memory on the controller, and a slow download does not keep a read of the database open. Builds recorded after the

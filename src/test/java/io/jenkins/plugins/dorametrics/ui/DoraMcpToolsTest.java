@@ -308,6 +308,23 @@ class DoraMcpToolsTest {
         }
     }
 
+    /** The overview says the two times are medians and where their means are. */
+    @Test
+    void theOverviewSaysTheTimesAreMediansWithTheMeanInMeanMs() throws Exception {
+        try (McpTestClient client = mcp(Transport.STREAMABLE, "alice")) {
+            JSONArray listed = client.listTools().getJSONArray("tools");
+            String overview = null;
+            for (int i = 0; i < listed.size(); i++) {
+                if ("getDoraOverview".equals(listed.getJSONObject(i).getString("name"))) {
+                    overview = listed.getJSONObject(i).getString("description");
+                }
+            }
+            assertNotNull(overview, "getDoraOverview is listed");
+            assertTrue(overview.contains("The two times are medians. Each also has mean_ms, the mean in milliseconds, "
+                    + "null when raw_value is null."), overview);
+        }
+    }
+
     @Test
     void callersWithoutOverallReadAreNotShownTheTools() throws Exception {
         for (Transport transport : Transport.values()) {

@@ -150,8 +150,8 @@ public class DoraApiAction implements RootAction {
         json.put("period_days", days);
         json.put("time_zone", period.zone.getId());
         json.put("deployment_frequency", metricToJson(calc.deploymentFrequency(period, pattern)));
-        json.put("lead_time", metricToJson(calc.leadTimeForChanges(fromMs, toMs, pattern)));
-        json.put("mttr", metricToJson(calc.meanTimeToRestore(fromMs, toMs, pattern)));
+        json.put("lead_time", timeToJson(calc.leadTimeForChanges(fromMs, toMs, pattern)));
+        json.put("mttr", timeToJson(calc.meanTimeToRestore(fromMs, toMs, pattern)));
         json.put("change_failure_rate", metricToJson(calc.changeFailureRate(fromMs, toMs, pattern)));
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         json.put("retention_days", config != null ? config.getRetentionDays() : 365);
@@ -581,6 +581,13 @@ public class DoraApiAction implements RootAction {
         j.put("color", m.band.color);
         // nothing to measure is null, because 0 is a real value for three of the four
         j.put("raw_value", orNull(m.band == DoraCalculator.DoraBand.NONE ? null : m.rawValue));
+        return j;
+    }
+
+    /** A time as {@link #metricToJson} gives it, the median in raw_value, with the mean in mean_ms. */
+    static JSONObject timeToJson(DoraMetric m) {
+        JSONObject j = metricToJson(m);
+        j.put("mean_ms", orNull(m.band == DoraCalculator.DoraBand.NONE ? null : m.meanMs));
         return j;
     }
 
