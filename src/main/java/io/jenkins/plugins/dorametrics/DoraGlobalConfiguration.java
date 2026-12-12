@@ -327,7 +327,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
                                                 @QueryParameter String cfrMediumPercent) {
         FormValidation percent = validatePercent(value);
         if (percent.kind != FormValidation.Kind.OK) return percent;
-        return lowerIsBetter(value, cfrElitePercent, cfrMediumPercent, "Change failure rate");
+        return lowerIsBetter(value, cfrElitePercent, cfrMediumPercent, "Change Fail Rate");
     }
 
     @POST
@@ -345,7 +345,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         Double high = parse(value), elite = parse(dfEliteThreshold), medium = parse(dfMediumThreshold);
         if (threshold.kind != FormValidation.Kind.OK || high == null) return threshold;
         if ((elite != null && elite < high) || (medium != null && high < medium)) {
-            return FormValidation.warning("Deploy frequency bands go from most to fewest deploys a day: Elite, then High, then Medium.");
+            return FormValidation.warning("Deployment Frequency bands go from most to fewest deploys a day: Elite, then High, then Medium.");
         }
         return FormValidation.ok();
     }
@@ -369,7 +369,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
                                                @QueryParameter String ltMediumSeconds) {
         FormValidation seconds = validateSeconds(value);
         if (seconds.kind != FormValidation.Kind.OK) return seconds;
-        return lowerIsBetter(value, ltEliteSeconds, ltMediumSeconds, "Lead time");
+        return lowerIsBetter(value, ltEliteSeconds, ltMediumSeconds, "Change Lead Time");
     }
 
     @POST
@@ -391,7 +391,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
                                                  @QueryParameter String mttrMediumSeconds) {
         FormValidation seconds = validateSeconds(value);
         if (seconds.kind != FormValidation.Kind.OK) return seconds;
-        return lowerIsBetter(value, mttrEliteSeconds, mttrMediumSeconds, "MTTR");
+        return lowerIsBetter(value, mttrEliteSeconds, mttrMediumSeconds, "Failed Deployment Recovery Time");
     }
 
     @POST

@@ -61,10 +61,13 @@ public class DoraMcpTools implements McpServerExtension {
             + "Case matters. Leave out for every job you can read.";
 
     @Tool(name = "getDoraOverview",
-            description = "The four DORA metrics for a period, over every job you can read: deployment frequency, "
-                    + "lead time for changes, mean time to restore and change failure rate. Each has its value as "
+            description = "The four DORA metrics for a period, over every job you can read: Deployment Frequency, "
+                    + "Change Lead Time, Failed Deployment Recovery Time and Change Fail Rate, under the keys "
+                    + "deployment_frequency, lead_time, mttr and change_failure_rate. Each has its value as "
                     + "text, its band and a raw_value, in deployments per day for the frequency, in milliseconds "
-                    + "for the two times and in percent from 0 to 100 for the failure rate. The frequency is per day "
+                    + "for the two times and in percent from 0 to 100 for the fail rate. The two times are "
+                    + "medians. Each also has mean_ms, the mean in milliseconds, null when raw_value is null. "
+                    + "The frequency is per day "
                     + "of the period, leaving out the days older than Data Retention. A metric with nothing to "
                     + "measure, such as the frequency when no build in the period ended in success, unstable or "
                     + "failure, has value and band N/A and raw_value null. There is no job filter. "
@@ -135,7 +138,8 @@ public class DoraMcpTools implements McpServerExtension {
     @Tool(name = "getDoraTrends",
             description = "One point for every day of a period, with the builds, successes, failures, average "
                     + "duration and the four DORA metrics of that day. Times are in milliseconds and "
-                    + "change_failure_rate is a percent from 0 to 100. A metric with nothing to measure that day "
+                    + "change_failure_rate is a percent from 0 to 100. The two times are that day's medians. "
+                    + "A metric with nothing to measure that day "
                     + "is null, and so is avg_duration_ms on a day without builds. Covers every job you can read, "
                     + "or the one job given. A period of more than "
                     + MAX_TREND_DAYS + " days is refused, so split a longer one into ranges with from and to. "

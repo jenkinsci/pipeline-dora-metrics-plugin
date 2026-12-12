@@ -56,40 +56,47 @@
         </f:optionalBlock>
 
         <f:advanced title="DORA Band Thresholds">
-            <f:entry title="Deploy Frequency - Elite (deploys/day)" field="dfEliteThreshold">
+            <f:description>The defaults come from the Elite, High and Medium clusters in
+                <a href="https://dora.dev/research/2023/dora-report/" target="_blank" rel="noopener noreferrer">DORA's 2023 report</a>.
+                The 2024 report has the same ranges for Deployment Frequency and Change Lead Time.
+                The <a href="https://dora.dev/research/2025/dora-report/" target="_blank" rel="noopener noreferrer">2025 report</a>
+                has no Elite, High, Medium or Low levels. It shows how teams answered for each metric, which can help to set your own.
+                <a href="https://dora.dev/guides/dora-metrics/" target="_blank" rel="noopener noreferrer">DORA's guide</a>
+                describes each metric.</f:description>
+            <f:entry title="Deployment Frequency - Elite (deploys/day)" field="dfEliteThreshold">
                 <f:number default="1" step="any"/>
             </f:entry>
-            <f:entry title="Deploy Frequency - High (deploys/day)" field="dfHighThreshold">
+            <f:entry title="Deployment Frequency - High (deploys/day)" field="dfHighThreshold">
                 <f:number default="0.142" step="any"/>
             </f:entry>
-            <f:entry title="Deploy Frequency - Medium (deploys/day)" field="dfMediumThreshold">
+            <f:entry title="Deployment Frequency - Medium (deploys/day)" field="dfMediumThreshold">
                 <f:number default="0.033" step="any"/>
             </f:entry>
-            <f:entry title="Lead Time - Elite (seconds)" field="ltEliteSeconds">
+            <f:entry title="Change Lead Time - Elite (seconds)" field="ltEliteSeconds">
                 <f:number default="86400"/>
             </f:entry>
-            <f:entry title="Lead Time - High (seconds)" field="ltHighSeconds">
+            <f:entry title="Change Lead Time - High (seconds)" field="ltHighSeconds">
                 <f:number default="604800"/>
             </f:entry>
-            <f:entry title="Lead Time - Medium (seconds)" field="ltMediumSeconds">
+            <f:entry title="Change Lead Time - Medium (seconds)" field="ltMediumSeconds">
                 <f:number default="2592000"/>
             </f:entry>
-            <f:entry title="MTTR - Elite (seconds)" field="mttrEliteSeconds">
+            <f:entry title="Failed Deployment Recovery Time - Elite (seconds)" field="mttrEliteSeconds">
                 <f:number default="3600"/>
             </f:entry>
-            <f:entry title="MTTR - High (seconds)" field="mttrHighSeconds">
+            <f:entry title="Failed Deployment Recovery Time - High (seconds)" field="mttrHighSeconds">
                 <f:number default="86400"/>
             </f:entry>
-            <f:entry title="MTTR - Medium (seconds)" field="mttrMediumSeconds">
+            <f:entry title="Failed Deployment Recovery Time - Medium (seconds)" field="mttrMediumSeconds">
                 <f:number default="604800"/>
             </f:entry>
-            <f:entry title="Change Failure Rate - Elite (%)" field="cfrElitePercent">
+            <f:entry title="Change Fail Rate - Elite (%)" field="cfrElitePercent">
                 <f:number default="5" step="any"/>
             </f:entry>
-            <f:entry title="Change Failure Rate - High (%)" field="cfrHighPercent">
+            <f:entry title="Change Fail Rate - High (%)" field="cfrHighPercent">
                 <f:number default="10" step="any"/>
             </f:entry>
-            <f:entry title="Change Failure Rate - Medium (%)" field="cfrMediumPercent">
+            <f:entry title="Change Fail Rate - Medium (%)" field="cfrMediumPercent">
                 <f:number default="15" step="any"/>
             </f:entry>
         </f:advanced>

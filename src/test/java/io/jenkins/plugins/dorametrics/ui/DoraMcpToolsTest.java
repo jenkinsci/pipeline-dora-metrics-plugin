@@ -284,8 +284,46 @@ class DoraMcpToolsTest {
             assertTrue(overview.contains("no build in the period ended in success, unstable or failure, has value and band "
                     + "N/A and raw_value null"), overview);
             assertTrue(trends.getString("description").contains("avg_duration_ms on a day without builds"), trends.toString());
+            // the day's times are medians, as on the cards
+            assertTrue(trends.getString("description").contains("The two times are that day's medians."), trends.toString());
             String job = trends.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("job").getString("description");
             assertTrue(job.contains("as getJobs gives it in fullName") && job.contains("Case matters."), job);
+        }
+    }
+
+    /** The overview names the metrics as DORA does, and says which key holds each, since mttr no longer reads like its name. */
+    @Test
+    void theOverviewNamesTheMetricsAsDoraDoesAndSaysTheirKeys() throws Exception {
+        try (McpTestClient client = mcp(Transport.STREAMABLE, "alice")) {
+            JSONArray listed = client.listTools().getJSONArray("tools");
+            String overview = null;
+            for (int i = 0; i < listed.size(); i++) {
+                if ("getDoraOverview".equals(listed.getJSONObject(i).getString("name"))) {
+                    overview = listed.getJSONObject(i).getString("description");
+                }
+            }
+            assertNotNull(overview, "getDoraOverview is listed");
+            assertTrue(overview.contains("Deployment Frequency, Change Lead Time, Failed Deployment Recovery Time "
+                    + "and Change Fail Rate, under the keys deployment_frequency, lead_time, mttr and "
+                    + "change_failure_rate."), overview);
+            assertFalse(overview.contains("mean time to restore"), overview);
+        }
+    }
+
+    /** The overview says the two times are medians and where their means are. */
+    @Test
+    void theOverviewSaysTheTimesAreMediansWithTheMeanInMeanMs() throws Exception {
+        try (McpTestClient client = mcp(Transport.STREAMABLE, "alice")) {
+            JSONArray listed = client.listTools().getJSONArray("tools");
+            String overview = null;
+            for (int i = 0; i < listed.size(); i++) {
+                if ("getDoraOverview".equals(listed.getJSONObject(i).getString("name"))) {
+                    overview = listed.getJSONObject(i).getString("description");
+                }
+            }
+            assertNotNull(overview, "getDoraOverview is listed");
+            assertTrue(overview.contains("The two times are medians. Each also has mean_ms, the mean in milliseconds, "
+                    + "null when raw_value is null."), overview);
         }
     }
 

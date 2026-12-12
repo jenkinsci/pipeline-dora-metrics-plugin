@@ -10,6 +10,11 @@
 .dora-card-value { font-size: 28px; font-weight: 700; margin-bottom: 6px; line-height: 1.1; }
 .dora-card-band { display: inline-block; align-self: flex-start; font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px; color: #fff; }
 .dora-sparkline { width: 110px; height: 36px; opacity: 0.4; margin-top: 8px; }
+/* Throughput over three cards and Instability over one, still one row of four */
+.dora-cards--grouped { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dora-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); grid-template-columns: subgrid; grid-template-rows: auto 1fr; gap: 0 12px; }
+.dora-group--throughput { grid-column: span 3; }
+.dora-group > h2, .dora-group > h3 { grid-column: 1 / -1; }
 
 /* Sections */
 .dora-section { margin-bottom: 16px; }
@@ -50,6 +55,11 @@ button.dora-toggle:focus-visible { outline: 2px solid var(--focus-input-border, 
 
 @media (max-width: 800px) {
     .dora-chart-grid, .dora-tables { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 900px) {
+    .dora-cards--grouped { grid-template-columns: minmax(0, 1fr); }
+    .dora-group, .dora-group--throughput { grid-column: auto; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); row-gap: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -123,71 +124,78 @@ public class DoraCalculator {
     }
 
     /**
-     * Lead Time for Changes: avg time from commit to deploy.
+     * Change Lead Time: the median time from commit to deploy, with the mean kept beside it. A lead
+     * time of 0 is a real one, so only a period without any is N/A.
      */
     public DoraMetric leadTimeForChanges(long fromMs, long toMs, String jobPattern) {
-        double avgMs = leadTimes(fromMs, toMs, jobPattern).stream().mapToLong(row -> row[1]).average().orElse(0);
+        long[] leadTimes = leadTimes(fromMs, toMs, jobPattern).stream().mapToLong(row -> row[1]).toArray();
 
-        if (avgMs <= 0) {
-            return new DoraMetric("Lead Time for Changes", "N/A", DoraBand.NONE, 0);
+        if (leadTimes.length == 0) {
+            return new DoraMetric("Change Lead Time", "N/A", DoraBand.NONE, 0);
         }
+        long medianMs = median(leadTimes);
 
         double ltElite = config != null ? config.getLtEliteSeconds() * 1000.0 : 86400L * 1000;
         double ltHigh = config != null ? config.getLtHighSeconds() * 1000.0 : 604800L * 1000;
         double ltMedium = config != null ? config.getLtMediumSeconds() * 1000.0 : 2592000L * 1000;
 
-        DoraBand band = avgMs < ltElite ? DoraBand.ELITE
-                : avgMs < ltHigh ? DoraBand.HIGH
-                : avgMs < ltMedium ? DoraBand.MEDIUM
+        DoraBand band = medianMs < ltElite ? DoraBand.ELITE
+                : medianMs < ltHigh ? DoraBand.HIGH
+                : medianMs < ltMedium ? DoraBand.MEDIUM
                 : DoraBand.LOW;
 
-        return new DoraMetric("Lead Time for Changes",
-                DurationFormatter.format((long) avgMs), band, avgMs);
-    }
-
-    /** The lead times in the window, read by job name when this calculator is for one job. */
-    private List<long[]> leadTimes(long fromMs, long toMs, String jobPattern) {
-        return onlyJob != null
-                ? store.leadTimesOfJob(onlyJob, fromMs, toMs, jobPattern, scope, branchPattern())
-                : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern());
+        return new DoraMetric("Change Lead Time",
+                DurationFormatter.format(medianMs), band, medianMs, mean(leadTimes));
     }
 
     /**
-     * MTTR: average time from the first failure of a run of failures until the build that
-     * fixed it finished. A run of failures that began before the window counts when its fix
+     * The lead times in the window, read by job name when this calculator is for one job. A lead time
+     * below zero comes from a commit dated after its build ended, as a skewed clock can give. It is no
+     * measurement, so it is left out here, and the period, the days and the mean all go without it.
+     */
+    private List<long[]> leadTimes(long fromMs, long toMs, String jobPattern) {
+        List<long[]> rows = onlyJob != null
+                ? store.leadTimesOfJob(onlyJob, fromMs, toMs, jobPattern, scope, branchPattern())
+                : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern());
+        return rows.stream().filter(row -> row[1] >= 0).toList();
+    }
+
+    /**
+     * Failed Deployment Recovery Time: the median time from the first failure of a run of failures until the build that
+     * fixed it finished, with the mean kept beside it. A run of failures that began before the window counts when its fix
      * lands inside the window. One that is still open is not counted: it has no end yet.
      */
     public DoraMetric meanTimeToRestore(long fromMs, long toMs, String jobPattern) {
-        List<Long> restoreTimes = restores(buildsFor(fromMs, toMs, jobPattern), fromMs).stream()
-                .map(r -> r[1]).collect(Collectors.toList());
+        long[] restoreTimes = restores(buildsFor(fromMs, toMs, jobPattern), fromMs).stream()
+                .mapToLong(r -> r[1]).toArray();
 
-        if (restoreTimes.isEmpty()) {
-            return new DoraMetric("Mean Time to Restore", "N/A", DoraBand.NONE, 0);
+        if (restoreTimes.length == 0) {
+            return new DoraMetric("Failed Deployment Recovery Time", "N/A", DoraBand.NONE, 0);
         }
 
-        double avgMs = restoreTimes.stream().mapToLong(Long::longValue).average().orElse(0);
+        long medianMs = median(restoreTimes);
 
         double mttrElite = config != null ? config.getMttrEliteSeconds() * 1000.0 : 3600L * 1000;
         double mttrHigh = config != null ? config.getMttrHighSeconds() * 1000.0 : 86400L * 1000;
         double mttrMedium = config != null ? config.getMttrMediumSeconds() * 1000.0 : 604800L * 1000;
 
-        DoraBand band = avgMs < mttrElite ? DoraBand.ELITE
-                : avgMs < mttrHigh ? DoraBand.HIGH
-                : avgMs < mttrMedium ? DoraBand.MEDIUM
+        DoraBand band = medianMs < mttrElite ? DoraBand.ELITE
+                : medianMs < mttrHigh ? DoraBand.HIGH
+                : medianMs < mttrMedium ? DoraBand.MEDIUM
                 : DoraBand.LOW;
 
-        return new DoraMetric("Mean Time to Restore",
-                DurationFormatter.format((long) avgMs), band, avgMs);
+        return new DoraMetric("Failed Deployment Recovery Time",
+                DurationFormatter.format(medianMs), band, medianMs, mean(restoreTimes));
     }
 
     /**
-     * Change Failure Rate: failed deployments as a share of all deployments. Aborted and
+     * Change Fail Rate: failed deployments as a share of all deployments. Aborted and
      * not-built builds deployed nothing, so they count toward neither.
      */
     public DoraMetric changeFailureRate(long fromMs, long toMs, String jobPattern) {
         long total = store.countDeployments(fromMs, toMs, jobPattern, scope, branchPattern());
         if (total == 0) {
-            return new DoraMetric("Change Failure Rate", "N/A", DoraBand.NONE, 0);
+            return new DoraMetric("Change Fail Rate", "N/A", DoraBand.NONE, 0);
         }
 
         long failures = store.countFailedBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
@@ -202,7 +210,7 @@ public class DoraCalculator {
                 : rate <= cfrMedium ? DoraBand.MEDIUM
                 : DoraBand.LOW;
 
-        return new DoraMetric("Change Failure Rate",
+        return new DoraMetric("Change Fail Rate",
                 String.format(Locale.ROOT, "%.1f%%", rate), band, rate);
     }
 
@@ -292,10 +300,8 @@ public class DoraCalculator {
         private int deployments;
         private int deploymentAttempts;
         private int failures;
-        private long leadTimeTotal;
-        private int leadTimeCount;
-        private long restoreTotal;
-        private int restoreCount;
+        private final List<Long> leadTimes = new ArrayList<>();
+        private final List<Long> restoreTimes = new ArrayList<>();
 
         public int deployments() {
             return deployments;
@@ -306,12 +312,14 @@ public class DoraCalculator {
             return deploymentAttempts == 0 ? null : failures * 100.0 / deploymentAttempts;
         }
 
+        /** The median lead time of the day, or null with none. */
         public Long leadTimeMs() {
-            return leadTimeCount == 0 ? null : leadTimeTotal / leadTimeCount;
+            return leadTimes.isEmpty() ? null : median(leadTimes.stream().mapToLong(Long::longValue).toArray());
         }
 
+        /** The median recovery time of the day, or null with none. */
         public Long restoreTimeMs() {
-            return restoreCount == 0 ? null : restoreTotal / restoreCount;
+            return restoreTimes.isEmpty() ? null : median(restoreTimes.stream().mapToLong(Long::longValue).toArray());
         }
     }
 
@@ -336,16 +344,30 @@ public class DoraCalculator {
         for (long[] lead : leadTimes(fromMs, toMs, jobPattern)) {
             Day day = days.get(Instant.ofEpochMilli(lead[0]).atZone(zone).toLocalDate());
             if (day == null) continue;
-            day.leadTimeTotal += lead[1];
-            day.leadTimeCount++;
+            day.leadTimes.add(lead[1]);
         }
         for (long[] restore : restores(builds, fromMs)) {
             Day day = days.get(Instant.ofEpochMilli(restore[0]).atZone(zone).toLocalDate());
             if (day == null) continue;
-            day.restoreTotal += restore[1];
-            day.restoreCount++;
+            day.restoreTimes.add(restore[1]);
         }
         return days;
+    }
+
+    /**
+     * The median of {@code values}, which holds at least one. With an even count it is the mean of
+     * the middle two, rounded to the nearest millisecond, half up.
+     */
+    static long median(long[] values) {
+        long[] sorted = values.clone();
+        Arrays.sort(sorted);
+        int middle = sorted.length / 2;
+        return sorted.length % 2 == 1 ? sorted[middle] : Math.round((sorted[middle - 1] + (double) sorted[middle]) / 2);
+    }
+
+    /** The mean of {@code values}, which holds at least one. */
+    private static double mean(long[] values) {
+        return Arrays.stream(values).average().orElseThrow();
     }
 
     /**
@@ -379,12 +401,19 @@ public class DoraCalculator {
         public final String displayValue;
         public final DoraBand band;
         public final double rawValue;
+        /** For the two times, the mean of the times whose median is {@code rawValue}. Null for the others. */
+        public final Double meanMs;
 
         public DoraMetric(String name, String displayValue, DoraBand band, double rawValue) {
+            this(name, displayValue, band, rawValue, null);
+        }
+
+        public DoraMetric(String name, String displayValue, DoraBand band, double rawValue, Double meanMs) {
             this.name = name;
             this.displayValue = displayValue;
             this.band = band;
             this.rawValue = rawValue;
+            this.meanMs = meanMs;
         }
     }
 }

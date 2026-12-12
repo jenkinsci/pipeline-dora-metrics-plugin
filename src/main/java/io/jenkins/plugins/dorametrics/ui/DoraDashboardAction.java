@@ -51,17 +51,17 @@ public class DoraDashboardAction implements RootAction {
     }
 
     public DoraMetric getLeadTime() {
-        return orNotAvailable("Lead Time for Changes",
+        return orNotAvailable("Change Lead Time",
                 () -> new DoraCalculator().leadTimeForChanges(thirtyDaysAgo(), now(), getPattern()));
     }
 
     public DoraMetric getMttr() {
-        return orNotAvailable("Mean Time to Restore",
+        return orNotAvailable("Failed Deployment Recovery Time",
                 () -> new DoraCalculator().meanTimeToRestore(thirtyDaysAgo(), now(), getPattern()));
     }
 
     public DoraMetric getChangeFailureRate() {
-        return orNotAvailable("Change Failure Rate",
+        return orNotAvailable("Change Fail Rate",
                 () -> new DoraCalculator().changeFailureRate(thirtyDaysAgo(), now(), getPattern()));
     }
 

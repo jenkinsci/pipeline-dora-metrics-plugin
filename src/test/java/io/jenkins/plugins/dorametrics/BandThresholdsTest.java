@@ -152,6 +152,58 @@ class BandThresholdsTest {
         assertEquals(List.of(), unchecked);
     }
 
+    /** Each threshold is labelled with its metric's name, as the cards are. */
+    @Test
+    void theThresholdsAreLabelledWithDorasNames() throws Exception {
+        HtmlPage page = j.createWebClient().withJavaScriptEnabled(false).goTo("configure");
+        List<String> labels = new ArrayList<>();
+        for (String field : new String[] {"dfEliteThreshold", "dfHighThreshold", "dfMediumThreshold",
+                "ltEliteSeconds", "ltHighSeconds", "ltMediumSeconds", "mttrEliteSeconds", "mttrHighSeconds",
+                "mttrMediumSeconds", "cfrElitePercent", "cfrHighPercent", "cfrMediumPercent"}) {
+            DomElement label = page.getElementsByName("_." + field).get(0).getFirstByXPath(
+                    "ancestor::div[contains(@class, 'jenkins-form-item')][1]/div[contains(@class, 'jenkins-form-label')]");
+            labels.add(label.getTextContent().trim());
+        }
+        assertEquals(List.of("Deployment Frequency - Elite (deploys/day)", "Deployment Frequency - High (deploys/day)",
+                "Deployment Frequency - Medium (deploys/day)", "Change Lead Time - Elite (seconds)",
+                "Change Lead Time - High (seconds)", "Change Lead Time - Medium (seconds)",
+                "Failed Deployment Recovery Time - Elite (seconds)", "Failed Deployment Recovery Time - High (seconds)",
+                "Failed Deployment Recovery Time - Medium (seconds)", "Change Fail Rate - Elite (%)",
+                "Change Fail Rate - High (%)", "Change Fail Rate - Medium (%)"), labels);
+    }
+
+    /** The thresholds say where their defaults come from, and link DORA's guide and reports. */
+    @Test
+    void theThresholdsSayWhereTheDefaultsComeFrom() throws Exception {
+        HtmlPage page = j.createWebClient().withJavaScriptEnabled(false).goTo("configure");
+        DomElement sources = page.getElementsByName("_.dfEliteThreshold").get(0).getFirstByXPath(
+                "ancestor::div[contains(@class, 'advancedBody')][1]//div[@class='jenkins-form-description']");
+        assertNotNull(sources, "a description in the thresholds block");
+        String text = sources.getTextContent().replaceAll("\\s+", " ").trim();
+        assertTrue(text.startsWith("The defaults come from the Elite, High and Medium clusters in DORA's 2023 report."), text);
+        List<String> links = new ArrayList<>();
+        for (Object a : sources.getByXPath(".//a")) {
+            links.add(((DomElement) a).getAttribute("href"));
+        }
+        assertEquals(List.of("https://dora.dev/research/2023/dora-report/",
+                "https://dora.dev/research/2025/dora-report/",
+                "https://dora.dev/guides/dora-metrics/"), links);
+    }
+
+    /** A band order warning names the metric as the form labels it. */
+    @Test
+    void theBandOrderWarningsNameTheMetric() {
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        assertEquals("Deployment Frequency bands go from most to fewest deploys a day: Elite, then High, then Medium.",
+                config.doCheckDfHighThreshold("2", "1", "0.033").getMessage());
+        assertEquals("Change Lead Time bands go from lowest to highest: Elite, then High, then Medium.",
+                config.doCheckLtHighSeconds("3600", "86400", "2592000").getMessage());
+        assertEquals("Failed Deployment Recovery Time bands go from lowest to highest: Elite, then High, then Medium.",
+                config.doCheckMttrHighSeconds("99999999", "3600", "604800").getMessage());
+        assertEquals("Change Fail Rate bands go from lowest to highest: Elite, then High, then Medium.",
+                config.doCheckCfrHighPercent("20", "5", "15").getMessage());
+    }
+
     @Test
     void bandsInTheWrongOrderAreFlagged() {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();

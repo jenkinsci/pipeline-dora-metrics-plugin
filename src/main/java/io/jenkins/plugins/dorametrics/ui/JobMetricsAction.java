@@ -109,17 +109,17 @@ public class JobMetricsAction implements Action {
 
     public DoraMetric getLeadTime() {
         return read(() -> perJobCalculator().leadTimeForChanges(thirtyDaysAgo(), now(), jobPattern()),
-                notAvailable("Lead Time for Changes"));
+                notAvailable("Change Lead Time"));
     }
 
     public DoraMetric getMttr() {
         return read(() -> perJobCalculator().meanTimeToRestore(thirtyDaysAgo(), now(), jobPattern()),
-                notAvailable("Mean Time to Restore"));
+                notAvailable("Failed Deployment Recovery Time"));
     }
 
     public DoraMetric getChangeFailureRate() {
         return read(() -> perJobCalculator().changeFailureRate(thirtyDaysAgo(), now(), jobPattern()),
-                notAvailable("Change Failure Rate"));
+                notAvailable("Change Fail Rate"));
     }
 
     public List<RankedStage> getSlowestStages() {

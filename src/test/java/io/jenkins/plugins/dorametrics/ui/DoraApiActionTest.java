@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 @WithJenkins
@@ -32,6 +35,45 @@ class DoraApiActionTest {
 
         assertInstanceOf(JSONNull.class, build.get("branch"), build.toString());
         assertInstanceOf(JSONNull.class, build.get("trigger"), build.toString());
+    }
+
+    /**
+     * Each metric is named as DORA names it, under the key it always had, whether there is
+     * nothing to measure yet or a figure.
+     */
+    @Test
+    void theOverviewNamesEachMetricAsDoraDoesUnderItsKey() throws Exception {
+        MetricsStore.setInstance(null);
+        j.createFreeStyleProject("app");
+        Map<String, String> names = new LinkedHashMap<>();
+        names.put("deployment_frequency", "Deployment Frequency");
+        names.put("lead_time", "Change Lead Time");
+        names.put("mttr", "Failed Deployment Recovery Time");
+        names.put("change_failure_rate", "Change Fail Rate");
+
+        JSONObject empty = overview();
+        names.forEach((key, name) -> {
+            assertEquals(name, empty.getJSONObject(key).getString("name"), key);
+            assertEquals("N/A", empty.getJSONObject(key).getString("value"), key);
+        });
+
+        // a failure fixed by the next build, which brings a commit, gives each metric a figure
+        long hour = 3_600_000L;
+        long now = System.currentTimeMillis();
+        MetricsStore store = MetricsStore.getInstance();
+        store.insertBuild("app", 1, now - 3 * hour, 60_000L, "FAILURE", "SCM", "main");
+        long fixed = store.insertBuild("app", 2, now - 2 * hour, 60_000L, "SUCCESS", "SCM", "main");
+        store.insertCommit(fixed, "c1", now - 4 * hour);
+        JSONObject rated = overview();
+        names.forEach((key, name) -> {
+            assertEquals(name, rated.getJSONObject(key).getString("name"), key);
+            assertNotEquals("N/A", rated.getJSONObject(key).getString("value"), key);
+        });
+    }
+
+    private JSONObject overview() throws Exception {
+        return JSONObject.fromObject(j.createWebClient().goTo("dora-api/overview?days=7", "application/json")
+                .getWebResponse().getContentAsString());
     }
 
     @Test

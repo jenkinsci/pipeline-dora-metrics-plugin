@@ -22,9 +22,10 @@ mvn hpi:run                                # plugin in a local Jenkins at http:/
 - Test reports: `target/surefire-reports/`. The `.txt` per class has the summary,
   the `-output.txt` has the console.
 - `mvn hpi:run` keeps its Jenkins home in `work/` (ignored by git). Reuse it.
-- Every JenkinsRule test boots a real Jenkins. Ten to twenty seconds per test
-  when the machine is warm, a minute or more when it is not. A slow suite is
-  not a failure.
+- Every JenkinsRule test boots a real Jenkins. Most take under ten seconds
+  when the machine is warm and some take up to a minute, longer when it is
+  not. The full suite takes about fifteen minutes with `-DforkCount=4`.
+  A slow suite is not a failure.
 - Run one Maven process per checkout, ever. A second build recompiles into
   `target/classes` while the first test JVM is still loading from it and both
   results become meaningless. Chain steps in one script instead.

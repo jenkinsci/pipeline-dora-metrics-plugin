@@ -252,4 +252,138 @@ class DoraCalculatorTest {
         assertEquals(1.0, calc.deploymentFrequency(toToday, ".*").rawValue, 0.0);
         assertEquals(1.0, calc.deploymentFrequency(past, ".*").rawValue, 0.0);
     }
+
+    private static final long MINUTE = 60_000L;
+    private static final long HOUR = 60 * MINUTE;
+    private static final long DAY = 24 * HOUR;
+
+    /** Noon UTC two days ago. Every recovery and deployment below lands on that one day. */
+    private static long noonTwoDaysAgo() {
+        return LocalDate.now(ZoneOffset.UTC).minusDays(2).atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli();
+    }
+
+    /** A failed build and the fix, which starts at {@code fix} and ends {@code ms} after the failure started. */
+    private void recovery(String job, long fix, long ms) {
+        store.insertBuild(job, 1, fix + MINUTE - ms, MINUTE, "FAILURE", "SCM", "main");
+        store.insertBuild(job, 2, fix, MINUTE, "SUCCESS", "SCM", "main");
+    }
+
+    /** A deployment that starts at {@code start} and ends {@code ms} after its commit. */
+    private void deployment(String job, long start, long ms) {
+        long id = store.insertBuild(job, 1, start, MINUTE, "SUCCESS", "SCM", "main");
+        store.insertCommit(id, "c-" + job, "dev@test.com", start + MINUTE - ms);
+    }
+
+    private DoraCalculator.Day dayOf(long at) {
+        return calc.dailyMetrics(at - 5 * DAY, System.currentTimeMillis(), ".*", ZoneOffset.UTC)
+                .get(Instant.ofEpochMilli(at).atZone(ZoneOffset.UTC).toLocalDate());
+    }
+
+    @Test
+    void recoveryTimeIsTheMedianOfTheRecoveries() {
+        long fix = noonTwoDaysAgo();
+        recovery("r1", fix, 10 * MINUTE);
+        recovery("r2", fix, 20 * MINUTE);
+        recovery("r3", fix, 30 * HOUR);
+
+        DoraCalculator.DoraMetric m = calc.meanTimeToRestore(fix - 5 * DAY, System.currentTimeMillis(), ".*");
+        assertEquals(20 * MINUTE, m.rawValue, 0.0, "the middle one of three, where the mean is 10.2h");
+        assertEquals("20m 0s", m.displayValue);
+        assertEquals(DoraCalculator.DoraBand.ELITE, m.band, "20 minutes is under the hour Elite needs");
+        assertEquals(20 * MINUTE, (long) dayOf(fix).restoreTimeMs(), "the day's figure is the median too");
+    }
+
+    @Test
+    void leadTimeIsTheMedianForThePeriodAndTheDay() {
+        long start = noonTwoDaysAgo();
+        deployment("l1", start, HOUR);
+        deployment("l2", start, 2 * HOUR);
+        deployment("l3", start, 20 * DAY);
+
+        DoraCalculator.DoraMetric m = calc.leadTimeForChanges(start - 5 * DAY, System.currentTimeMillis(), ".*");
+        assertEquals(2 * HOUR, m.rawValue, 0.0, "the middle one of three, where the mean is 6.7d");
+        assertEquals("2.0h", m.displayValue);
+        assertEquals(DoraCalculator.DoraBand.ELITE, m.band, "2 hours is under the day Elite needs");
+        assertEquals(2 * HOUR, (long) dayOf(start).leadTimeMs(), "the day's figure is the median too");
+    }
+
+    @Test
+    void anEvenCountTakesTheMeanOfTheMiddleTwo() {
+        long fix = noonTwoDaysAgo();
+        recovery("e1", fix, 10 * MINUTE);
+        recovery("e2", fix, 20 * MINUTE);
+        recovery("e3", fix, 40 * MINUTE);
+        recovery("e4", fix, 30 * HOUR);
+
+        DoraCalculator.DoraMetric m = calc.meanTimeToRestore(fix - 5 * DAY, System.currentTimeMillis(), ".*");
+        assertEquals(30 * MINUTE, m.rawValue, 0.0, "20m and 40m in the middle, where the mean is 7.8h");
+        assertEquals("30m 0s", m.displayValue);
+        assertEquals(30 * MINUTE, (long) dayOf(fix).restoreTimeMs());
+    }
+
+    @Test
+    void theMeanOfTheMiddleTwoIsRoundedToTheNearestMillisecond() {
+        long at = noonTwoDaysAgo();
+        recovery("h1", at, 10 * MINUTE);
+        recovery("h2", at, 10 * MINUTE + 1);
+        deployment("h3", at, HOUR);
+        deployment("h4", at, HOUR + 1);
+
+        long now = System.currentTimeMillis();
+        assertEquals(10 * MINUTE + 1, calc.meanTimeToRestore(at - 5 * DAY, now, "h1|h2").rawValue, 0.0,
+                "half a millisecond rounds up");
+        assertEquals(HOUR + 1, calc.leadTimeForChanges(at - 5 * DAY, now, "h3|h4").rawValue, 0.0);
+        DoraCalculator.Day day = dayOf(at);
+        assertEquals(10 * MINUTE + 1, (long) day.restoreTimeMs(), "the day rounds the same way");
+        assertEquals(HOUR + 1, (long) day.leadTimeMs());
+    }
+
+    @Test
+    void aLeadTimeOfZeroShowsAsZero() {
+        long start = noonTwoDaysAgo();
+        deployment("z1", start, 0);
+
+        DoraCalculator.DoraMetric m = calc.leadTimeForChanges(start - 5 * DAY, System.currentTimeMillis(), ".*");
+        assertEquals("0s", m.displayValue, "a commit made as the deployment ended has a lead time of 0, not none");
+        assertEquals(DoraCalculator.DoraBand.ELITE, m.band);
+        assertEquals(0.0, m.rawValue, 0.0);
+    }
+
+    /** Build {@code number} of {@code job}, a deployment that starts at {@code start} and ends {@code ms} after its commit. */
+    private void deployment(String job, int number, long start, long ms) {
+        long id = store.insertBuild(job, number, start, MINUTE, "SUCCESS", "SCM", "main");
+        store.insertCommit(id, "c-" + job + "-" + number, start + MINUTE - ms);
+    }
+
+    @Test
+    void aPeriodOfMostlyNegativeLeadTimesIsNeverNegativeOrElite() {
+        long start = noonTwoDaysAgo();
+        deployment("skew", 1, start, -10 * MINUTE);
+        deployment("skew", 2, start + HOUR, -5 * MINUTE);
+        deployment("skew", 3, start + 2 * HOUR, 10 * DAY);
+
+        long now = System.currentTimeMillis();
+        long firstTwo = start + 90 * MINUTE;
+        for (DoraCalculator c : new DoraCalculator[] {new DoraCalculator(), new DoraCalculator().forJob("skew")}) {
+            DoraCalculator.DoraMetric m = c.leadTimeForChanges(start - 5 * DAY, now, ".*");
+            assertEquals(10 * DAY, m.rawValue, 0.0, "the one lead time of 0 or more, where the median of all three is -5m");
+            assertEquals("10.0d", m.displayValue);
+            assertEquals(DoraCalculator.DoraBand.MEDIUM, m.band);
+
+            DoraCalculator.DoraMetric none = c.leadTimeForChanges(start - 5 * DAY, firstTwo, ".*");
+            assertEquals("N/A", none.displayValue, "two commits dated after their deployments ended give no lead time");
+            assertEquals(DoraCalculator.DoraBand.NONE, none.band);
+        }
+    }
+
+    @Test
+    void aDayWithOnlyNegativeLeadTimesHasNoDayFigure() {
+        long start = noonTwoDaysAgo();
+        deployment("ahead1", start, -5 * MINUTE);
+        deployment("ahead2", start, -20 * MINUTE);
+
+        DoraCalculator.Day day = dayOf(start);
+        assertEquals(2, day.deployments(), "both deployments still count");
+        assertNull(day.leadTimeMs(), "commits dated after their deployments ended give the day no lead time");
+    }
 }

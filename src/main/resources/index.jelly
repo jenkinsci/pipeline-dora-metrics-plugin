@@ -1,7 +1,7 @@
 <?jelly escape-by-default='true'?>
 <div>
     DORA metrics and pipeline metrics for Jenkins, worked out from the builds you already run.
-    Tracks deployment frequency, lead time, time to restore and change failure rate, ranks
+    Tracks Deployment Frequency, Change Lead Time, Failed Deployment Recovery Time and Change Fail Rate, ranks
     failing and slow pipelines and stages, and keeps everything in an embedded database with
     a REST API and CSV export.
 </div>
