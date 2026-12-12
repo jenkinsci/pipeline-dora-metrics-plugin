@@ -284,6 +284,8 @@ class DoraMcpToolsTest {
             assertTrue(overview.contains("no build in the period ended in success, unstable or failure, has value and band "
                     + "N/A and raw_value null"), overview);
             assertTrue(trends.getString("description").contains("avg_duration_ms on a day without builds"), trends.toString());
+            // the day's times are medians, as on the cards
+            assertTrue(trends.getString("description").contains("The two times are that day's medians."), trends.toString());
             String job = trends.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("job").getString("description");
             assertTrue(job.contains("as getJobs gives it in fullName") && job.contains("Case matters."), job);
         }

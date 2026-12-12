@@ -138,7 +138,8 @@ public class DoraMcpTools implements McpServerExtension {
     @Tool(name = "getDoraTrends",
             description = "One point for every day of a period, with the builds, successes, failures, average "
                     + "duration and the four DORA metrics of that day. Times are in milliseconds and "
-                    + "change_failure_rate is a percent from 0 to 100. A metric with nothing to measure that day "
+                    + "change_failure_rate is a percent from 0 to 100. The two times are that day's medians. "
+                    + "A metric with nothing to measure that day "
                     + "is null, and so is avg_duration_ms on a day without builds. Covers every job you can read, "
                     + "or the one job given. A period of more than "
                     + MAX_TREND_DAYS + " days is refused, so split a longer one into ranges with from and to. "

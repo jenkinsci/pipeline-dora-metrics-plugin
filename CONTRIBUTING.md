@@ -25,9 +25,10 @@ mvn test -Dtest=DoraCalculatorTest         # one class while you iterate
 mvn hpi:run                                # http://localhost:8080/jenkins/ with the plugin installed
 ```
 
-Tests use `jenkins-test-harness`. Each test boots a Jenkins, so expect ten to
-twenty seconds per test on a warm machine and a full suite of several minutes.
-Reports land in `target/surefire-reports/`.
+Tests use `jenkins-test-harness`. Most of them boot a Jenkins. On a warm
+machine most take under ten seconds and some take up to a minute. The full suite
+takes about fifteen minutes with `-DforkCount=4`, and longer on the default
+single fork. Reports land in `target/surefire-reports/`.
 
 ## What a pull request needs
 
