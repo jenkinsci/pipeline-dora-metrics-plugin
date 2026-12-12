@@ -4,10 +4,22 @@ import hudson.model.FreeStyleProject;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.dora.DoraCalculator;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.TestStores;
+import org.htmlunit.html.DomElement;
+import org.htmlunit.html.HtmlPage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -33,6 +45,53 @@ class JobTabTest {
 
         assertNotNull(tracked.getAction(JobMetricsAction.class));
         assertNull(excluded.getAction(JobMetricsAction.class));
+    }
+
+    /**
+     * The tab names its four cards as the dashboard does, under the same two groups, each a
+     * region named by its heading. The tab's title is an h2, so the group headings are h3, as
+     * Stage Breakdown is.
+     */
+    @Test
+    void theTabNamesItsCardsAsTheDashboardDoesUnderTheSameGroups() throws Exception {
+        FreeStyleProject app = j.createFreeStyleProject("app");
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.getOptions().setJavaScriptEnabled(false);
+        HtmlPage tab = wc.getPage(app, "dora-metrics");
+        DomElement row = (DomElement) tab.querySelectorAll(".dora-cards").get(1);
+        assertEquals(List.of("Throughput: Deployment Frequency, Change Lead Time, Failed Deployment Recovery Time",
+                "Instability: Change Fail Rate"), CardGroups.of(tab, row, "h3"));
+        List<String> outline = new ArrayList<>();
+        for (Object heading : tab.getByXPath("//div[@class='job-dora']//*[self::h1 or self::h2 or self::h3 or self::h4]")) {
+            outline.add(((DomElement) heading).getTagName() + " " + ((DomElement) heading).getTextContent().trim());
+        }
+        assertEquals(List.of("h2 DORA Metrics", "h3 Throughput", "h3 Instability", "h3 Stage Breakdown"), outline);
+    }
+
+    /** A card the database cannot fill shows N/A under the same name. */
+    @Test
+    void aCardTheDatabaseCannotReadKeepsItsName(@TempDir Path dir) throws Exception {
+        FreeStyleProject app = j.createFreeStyleProject("app");
+        byte[] noise = new byte[8192];
+        new Random(42).nextBytes(noise);
+        Files.write(dir.resolve("metrics.db"), noise);
+        MetricsStore.setInstance(TestStores.at(dir));
+        try {
+            JobMetricsAction tab = app.getAction(JobMetricsAction.class);
+            Map<String, DoraCalculator.DoraMetric> cards = new LinkedHashMap<>();
+            cards.put("Deployment Frequency", tab.getDeploymentFrequency());
+            cards.put("Change Lead Time", tab.getLeadTime());
+            cards.put("Failed Deployment Recovery Time", tab.getMttr());
+            cards.put("Change Fail Rate", tab.getChangeFailureRate());
+            assertNotNull(tab.getStoreProblem(), "the database could not be read");
+            cards.forEach((name, card) -> {
+                assertEquals(name, card.name);
+                assertEquals("N/A", card.displayValue, name);
+                assertEquals(DoraCalculator.DoraBand.NONE, card.band, name);
+            });
+        } finally {
+            MetricsStore.setInstance(null);
+        }
     }
 
     @Test

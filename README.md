@@ -7,17 +7,22 @@ A Jenkins plugin that works out the four DORA metrics and other pipeline metrics
 ## Features
 
 **DORA Metrics (All 4)**
+
+Named and grouped as in [DORA's guide to the metrics](https://dora.dev/guides/dora-metrics/). The dashboard and the job tab show the first three under Throughput and Change Fail Rate under Instability.
+
 - Deployment Frequency: successful builds of tracked jobs per day of the period, leaving out the days older than Data Retention
-- Lead Time for Changes: from the earliest commit since the job's previous successful build to the end of the next successful build
-- Mean Time to Restore: from the start of a job's first failed build to the end of the first newer build that passed. As on the job page, the newest finished build decides, so a failure that finishes after a newer build has passed does not count, and an older build that passes late does not end a newer failure. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted
-- Change Failure Rate: failed builds as a share of successful, unstable and failed ones. Builds that were aborted or not built are left out
+- Change Lead Time: from the earliest commit since the job's previous successful build to the end of the next successful build
+- Failed Deployment Recovery Time: from the start of a job's first failed build to the end of the first newer build that passed. As on the job page, the newest finished build decides, so a failure that finishes after a newer build has passed does not count, and an older build that passes late does not end a newer failure. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted. DORA called it time to restore, or MTTR, before its 2023 report
+- Change Fail Rate: failed builds as a share of successful, unstable and failed ones. Builds that were aborted or not built are left out
 - Each one rated Elite, High, Medium or Low against thresholds you can change
+
+DORA has a fifth metric, Deployment Rework Rate, the share of deployments that were not planned and were made because of an incident in production. Jenkins cannot tell whether a deployment was planned or what caused it, and counting failed deployments again would only repeat Change Fail Rate, so the plugin leaves it out.
 
 Every successful build of a tracked job counts as a deployment. With the defaults that is every job on every branch, including CI and pull request builds, so point the job, folder and branch settings below at the jobs that deploy.
 
 Deployment Frequency counts the days the history import did not reach as days without deployments. Import more history to cover a longer period. Raising Data Retention does not bring back the builds it already deleted, but **Import history** adds the ones Jenkins still keeps, as far back as **Build History Import (days)**.
 
-Lead time is worked out per job from that job's own changelogs. A deploy job that does not check out the code has no commits, so it counts as deployments but adds no lead time, and lead time comes from the tracked job that checked the change out.
+Change Lead Time is worked out per job from that job's own changelogs. A deploy job that does not check out the code has no commits, so it counts as deployments but adds no lead time, and lead time comes from the tracked job that checked the change out.
 
 **Build History Import**
 - Imports builds already on disk, once, the first time the plugin runs, so a new install is not an empty dashboard
@@ -102,11 +107,14 @@ When the database cannot be read, `overview`, `pipelines`, `stages`, `trends` an
 never zeros or an empty list. The answer is the same for every user and names no file and no SQLite error. Try again
 once the alert under Manage Jenkins is gone.
 
+In `overview` the metrics are under `deployment_frequency`, `lead_time`, `mttr` and `change_failure_rate`, and each
+one's `name` is the name the dashboard shows.
+
 A metric with nothing to measure has `value` and `band` `N/A` and a `raw_value` of null, never 0, since 0 is a real
-lead time, time to restore or failure rate. Deployment Frequency has nothing to measure when no build in the period
-ended in success, unstable or failure, so builds that were only aborted or not built leave it N/A too. Builds that all
-failed still rate it Low. The dashboard cards and the job tab show it the same way. Over a `from` and `to` range it is
-per calendar day of the range, so a day of 23 or 25 hours counts as one.
+Change Lead Time, Failed Deployment Recovery Time or Change Fail Rate. Deployment Frequency has nothing to measure
+when no build in the period ended in success, unstable or failure, so builds that were only aborted or not built leave
+it N/A too. Builds that all failed still rate it Low. The dashboard cards and the job tab show it the same way. Over a
+`from` and `to` range it is per calendar day of the range, so a day of 23 or 25 hours counts as one.
 
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
 format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds.
@@ -239,14 +247,16 @@ are skipped, so on an instance that has been collecting for a while the run find
 
 | Metric | Elite | High | Medium |
 |--------|-------|------|--------|
-| Deployment frequency, per day | 1 or more | 0.142 or more | 0.033 or more |
-| Lead time | under 1 day | under 7 days | under 30 days |
-| Time to restore | under 1 hour | under 1 day | under 7 days |
-| Change failure rate | 5% or less | 10% or less | 15% or less |
+| Deployment Frequency, per day | 1 or more | 0.142 or more | 0.033 or more |
+| Change Lead Time | under 1 day | under 7 days | under 30 days |
+| Failed Deployment Recovery Time | under 1 hour | under 1 day | under 7 days |
+| Change Fail Rate | 5% or less | 10% or less | 15% or less |
 
-A threshold must be a number, and not negative. A change failure rate goes up to 100, and a time up to 9223372036854775 seconds, the most that still counts in milliseconds. The form shows an error for anything else.
+The defaults come from the Elite, High and Medium clusters in [DORA's 2023 report](https://dora.dev/research/2023/dora-report/). The [2024 report](https://dora.dev/research/2024/dora-report/) has the same ranges for Deployment Frequency and Change Lead Time. Its other two metrics cannot serve as edges. High has a 20% Change Fail Rate and Medium 10%, and both recover in less than one day. The [2025 report](https://dora.dev/research/2025/dora-report/) has no Elite, High, Medium or Low levels. Its seven team profiles come from a cluster analysis of eight factors, such as throughput, instability and burnout. Figures 11 to 15 show how teams answered for each metric, which can help to set your own.
 
-JCasC and the saved settings file skip the form, so the plugin checks what they give it. For deployment frequency and change failure rate, `NaN` or `Infinity` gets the default, below 0 gets 0, and a rate above 100 gets 100, each with a warning in the Jenkins log. A time threshold has to be a whole number of seconds that fits in a long. Below 0 gets 0 and above the maximum gets the maximum, each with a warning. Anything else, such as `"86400.0"`, `"NaN"` or `99999999999999999999`, becomes 0 in JCasC and is not read from the settings file, which keeps the default, with no warning. A time of 0 means no build reaches that band. A settings file that holds a replaced value logs the warning at every start until the System page is saved.
+A threshold must be a number, and not negative. A Change Fail Rate goes up to 100, and a time up to 9223372036854775 seconds, the most that still counts in milliseconds. The form shows an error for anything else.
+
+JCasC and the saved settings file skip the form, so the plugin checks what they give it. For Deployment Frequency and Change Fail Rate, `NaN` or `Infinity` gets the default, below 0 gets 0, and a rate above 100 gets 100, each with a warning in the Jenkins log. A time threshold has to be a whole number of seconds that fits in a long. Below 0 gets 0 and above the maximum gets the maximum, each with a warning. Anything else, such as `"86400.0"`, `"NaN"` or `99999999999999999999`, becomes 0 in JCasC and is not read from the settings file, which keeps the default, with no warning. A time of 0 means no build reaches that band. A settings file that holds a replaced value logs the warning at every start until the System page is saved.
 
 ### Configuration as Code
 

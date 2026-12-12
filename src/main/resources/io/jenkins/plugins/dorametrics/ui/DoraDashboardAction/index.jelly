@@ -47,31 +47,37 @@
                 <div id="dora-store-error" class="jenkins-alert jenkins-alert-danger" role="alert">${storeProblem}</div>
             </j:if>
 
-            <!-- DORA Metric Cards using Jenkins l:card -->
-            <div class="dora-cards" data-dora-part="cards">
-                <l:card title="Deployment Frequency">
-                    <div class="dora-card-value" id="kpi-df-value">${df.displayValue}</div>
-                    <span class="dora-card-band" id="kpi-df-band" style="background-color: ${df.band.color}">${df.band.label}</span>
-                    <canvas class="dora-sparkline" id="spark-df" role="img" aria-label="Deployment frequency by day over the selected period"></canvas>
-                </l:card>
+            <!-- DORA's two groups, in one row of four cards -->
+            <div class="dora-cards dora-cards--grouped" data-dora-part="cards">
+                <section class="dora-group dora-group--throughput" aria-labelledby="dora-throughput">
+                    <h2 id="dora-throughput" class="jenkins-section__title">Throughput</h2>
+                    <l:card title="Deployment Frequency">
+                        <div class="dora-card-value" id="kpi-df-value">${df.displayValue}</div>
+                        <span class="dora-card-band" id="kpi-df-band" style="background-color: ${df.band.color}">${df.band.label}</span>
+                        <canvas class="dora-sparkline" id="spark-df" role="img" aria-label="Deployment frequency by day over the selected period"></canvas>
+                    </l:card>
 
-                <l:card title="Lead Time for Changes">
-                    <div class="dora-card-value" id="kpi-lt-value">${leadTime.displayValue}</div>
-                    <span class="dora-card-band" id="kpi-lt-band" style="background-color: ${leadTime.band.color}">${leadTime.band.label}</span>
-                    <canvas class="dora-sparkline" id="spark-lt" role="img" aria-label="Lead time by day over the selected period"></canvas>
-                </l:card>
+                    <l:card title="Change Lead Time">
+                        <div class="dora-card-value" id="kpi-lt-value">${leadTime.displayValue}</div>
+                        <span class="dora-card-band" id="kpi-lt-band" style="background-color: ${leadTime.band.color}">${leadTime.band.label}</span>
+                        <canvas class="dora-sparkline" id="spark-lt" role="img" aria-label="Change lead time by day over the selected period"></canvas>
+                    </l:card>
 
-                <l:card title="Mean Time to Restore">
-                    <div class="dora-card-value" id="kpi-mttr-value">${mttr.displayValue}</div>
-                    <span class="dora-card-band" id="kpi-mttr-band" style="background-color: ${mttr.band.color}">${mttr.band.label}</span>
-                    <canvas class="dora-sparkline" id="spark-mttr" role="img" aria-label="Time to restore by day over the selected period"></canvas>
-                </l:card>
+                    <l:card title="Failed Deployment Recovery Time">
+                        <div class="dora-card-value" id="kpi-mttr-value">${mttr.displayValue}</div>
+                        <span class="dora-card-band" id="kpi-mttr-band" style="background-color: ${mttr.band.color}">${mttr.band.label}</span>
+                        <canvas class="dora-sparkline" id="spark-mttr" role="img" aria-label="Failed deployment recovery time by day over the selected period"></canvas>
+                    </l:card>
+                </section>
 
-                <l:card title="Change Failure Rate">
-                    <div class="dora-card-value" id="kpi-cfr-value">${cfr.displayValue}</div>
-                    <span class="dora-card-band" id="kpi-cfr-band" style="background-color: ${cfr.band.color}">${cfr.band.label}</span>
-                    <canvas class="dora-sparkline" id="spark-cfr" role="img" aria-label="Change failure rate by day over the selected period"></canvas>
-                </l:card>
+                <section class="dora-group" aria-labelledby="dora-instability">
+                    <h2 id="dora-instability" class="jenkins-section__title">Instability</h2>
+                    <l:card title="Change Fail Rate">
+                        <div class="dora-card-value" id="kpi-cfr-value">${cfr.displayValue}</div>
+                        <span class="dora-card-band" id="kpi-cfr-band" style="background-color: ${cfr.band.color}">${cfr.band.label}</span>
+                        <canvas class="dora-sparkline" id="spark-cfr" role="img" aria-label="Change fail rate by day over the selected period"></canvas>
+                    </l:card>
+                </section>
             </div>
 
             <!-- Trends -->

@@ -61,10 +61,11 @@ public class DoraMcpTools implements McpServerExtension {
             + "Case matters. Leave out for every job you can read.";
 
     @Tool(name = "getDoraOverview",
-            description = "The four DORA metrics for a period, over every job you can read: deployment frequency, "
-                    + "lead time for changes, mean time to restore and change failure rate. Each has its value as "
+            description = "The four DORA metrics for a period, over every job you can read: Deployment Frequency, "
+                    + "Change Lead Time, Failed Deployment Recovery Time and Change Fail Rate, under the keys "
+                    + "deployment_frequency, lead_time, mttr and change_failure_rate. Each has its value as "
                     + "text, its band and a raw_value, in deployments per day for the frequency, in milliseconds "
-                    + "for the two times and in percent from 0 to 100 for the failure rate. The frequency is per day "
+                    + "for the two times and in percent from 0 to 100 for the fail rate. The frequency is per day "
                     + "of the period, leaving out the days older than Data Retention. A metric with nothing to "
                     + "measure, such as the frequency when no build in the period ended in success, unstable or "
                     + "failure, has value and band N/A and raw_value null. There is no job filter. "

@@ -289,6 +289,25 @@ class DoraMcpToolsTest {
         }
     }
 
+    /** The overview names the metrics as DORA does, and says which key holds each, since mttr no longer reads like its name. */
+    @Test
+    void theOverviewNamesTheMetricsAsDoraDoesAndSaysTheirKeys() throws Exception {
+        try (McpTestClient client = mcp(Transport.STREAMABLE, "alice")) {
+            JSONArray listed = client.listTools().getJSONArray("tools");
+            String overview = null;
+            for (int i = 0; i < listed.size(); i++) {
+                if ("getDoraOverview".equals(listed.getJSONObject(i).getString("name"))) {
+                    overview = listed.getJSONObject(i).getString("description");
+                }
+            }
+            assertNotNull(overview, "getDoraOverview is listed");
+            assertTrue(overview.contains("Deployment Frequency, Change Lead Time, Failed Deployment Recovery Time "
+                    + "and Change Fail Rate, under the keys deployment_frequency, lead_time, mttr and "
+                    + "change_failure_rate."), overview);
+            assertFalse(overview.contains("mean time to restore"), overview);
+        }
+    }
+
     @Test
     void callersWithoutOverallReadAreNotShownTheTools() throws Exception {
         for (Transport transport : Transport.values()) {

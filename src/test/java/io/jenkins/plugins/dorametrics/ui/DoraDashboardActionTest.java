@@ -18,8 +18,11 @@ import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.util.DurationFormatter;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.logging.Level;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -45,11 +48,50 @@ class DoraDashboardActionTest {
         try (LogRecorder failures = failures()) {
             DoraDashboardAction action = new DoraDashboardAction();
             assertNotAvailable("Deployment Frequency", action.getDeploymentFrequency());
-            assertNotAvailable("Lead Time for Changes", action.getLeadTime());
-            assertNotAvailable("Mean Time to Restore", action.getMttr());
-            assertNotAvailable("Change Failure Rate", action.getChangeFailureRate());
+            assertNotAvailable("Change Lead Time", action.getLeadTime());
+            assertNotAvailable("Failed Deployment Recovery Time", action.getMttr());
+            assertNotAvailable("Change Fail Rate", action.getChangeFailureRate());
             assertEquals(List.of(), failures.getMessages());
         }
+    }
+
+    /** A card the database cannot fill shows N/A under its own name. */
+    @Test
+    void aCardTheDatabaseCannotReadKeepsItsName(@TempDir Path dir) throws Exception {
+        byte[] noise = new byte[8192];
+        new Random(42).nextBytes(noise);
+        Files.write(dir.resolve("metrics.db"), noise);
+        MetricsStore.setInstance(TestStores.at(dir));
+        try {
+            DoraDashboardAction action = new DoraDashboardAction();
+            assertNotAvailable("Deployment Frequency", action.getDeploymentFrequency());
+            assertNotAvailable("Change Lead Time", action.getLeadTime());
+            assertNotAvailable("Failed Deployment Recovery Time", action.getMttr());
+            assertNotAvailable("Change Fail Rate", action.getChangeFailureRate());
+        } finally {
+            MetricsStore.setInstance(null);
+        }
+    }
+
+    /**
+     * DORA's names, under DORA's two groups: Throughput over the first three cards and
+     * Instability over the last. Each group is a region named by its heading, an h2 under the
+     * app bar's h1, and each sparkline is named after its card.
+     */
+    @Test
+    void theCardsCarryDorasNamesUnderThroughputAndInstability() throws Exception {
+        HtmlPage page = noJsClient().goTo("dora-metrics");
+        DomElement row = page.getFirstByXPath("//div[@data-dora-part='cards']");
+        assertEquals(List.of("Throughput: Deployment Frequency, Change Lead Time, Failed Deployment Recovery Time",
+                "Instability: Change Fail Rate"), CardGroups.of(page, row, "h2"));
+        List<String> sparklines = new ArrayList<>();
+        for (Object canvas : row.getByXPath(".//canvas[contains(@class, 'dora-sparkline')]")) {
+            sparklines.add(((DomElement) canvas).getAttribute("aria-label"));
+        }
+        assertEquals(List.of("Deployment frequency by day over the selected period",
+                "Change lead time by day over the selected period",
+                "Failed deployment recovery time by day over the selected period",
+                "Change fail rate by day over the selected period"), sparklines);
     }
 
     /** Nothing to rank, so every ranking is empty, and not because a read or a ranking failed. */

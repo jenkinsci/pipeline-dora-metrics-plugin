@@ -123,13 +123,13 @@ public class DoraCalculator {
     }
 
     /**
-     * Lead Time for Changes: avg time from commit to deploy.
+     * Change Lead Time: the average time from commit to deploy.
      */
     public DoraMetric leadTimeForChanges(long fromMs, long toMs, String jobPattern) {
         double avgMs = leadTimes(fromMs, toMs, jobPattern).stream().mapToLong(row -> row[1]).average().orElse(0);
 
         if (avgMs <= 0) {
-            return new DoraMetric("Lead Time for Changes", "N/A", DoraBand.NONE, 0);
+            return new DoraMetric("Change Lead Time", "N/A", DoraBand.NONE, 0);
         }
 
         double ltElite = config != null ? config.getLtEliteSeconds() * 1000.0 : 86400L * 1000;
@@ -141,7 +141,7 @@ public class DoraCalculator {
                 : avgMs < ltMedium ? DoraBand.MEDIUM
                 : DoraBand.LOW;
 
-        return new DoraMetric("Lead Time for Changes",
+        return new DoraMetric("Change Lead Time",
                 DurationFormatter.format((long) avgMs), band, avgMs);
     }
 
@@ -153,7 +153,7 @@ public class DoraCalculator {
     }
 
     /**
-     * MTTR: average time from the first failure of a run of failures until the build that
+     * Failed Deployment Recovery Time: average time from the first failure of a run of failures until the build that
      * fixed it finished. A run of failures that began before the window counts when its fix
      * lands inside the window. One that is still open is not counted: it has no end yet.
      */
@@ -162,7 +162,7 @@ public class DoraCalculator {
                 .map(r -> r[1]).collect(Collectors.toList());
 
         if (restoreTimes.isEmpty()) {
-            return new DoraMetric("Mean Time to Restore", "N/A", DoraBand.NONE, 0);
+            return new DoraMetric("Failed Deployment Recovery Time", "N/A", DoraBand.NONE, 0);
         }
 
         double avgMs = restoreTimes.stream().mapToLong(Long::longValue).average().orElse(0);
@@ -176,18 +176,18 @@ public class DoraCalculator {
                 : avgMs < mttrMedium ? DoraBand.MEDIUM
                 : DoraBand.LOW;
 
-        return new DoraMetric("Mean Time to Restore",
+        return new DoraMetric("Failed Deployment Recovery Time",
                 DurationFormatter.format((long) avgMs), band, avgMs);
     }
 
     /**
-     * Change Failure Rate: failed deployments as a share of all deployments. Aborted and
+     * Change Fail Rate: failed deployments as a share of all deployments. Aborted and
      * not-built builds deployed nothing, so they count toward neither.
      */
     public DoraMetric changeFailureRate(long fromMs, long toMs, String jobPattern) {
         long total = store.countDeployments(fromMs, toMs, jobPattern, scope, branchPattern());
         if (total == 0) {
-            return new DoraMetric("Change Failure Rate", "N/A", DoraBand.NONE, 0);
+            return new DoraMetric("Change Fail Rate", "N/A", DoraBand.NONE, 0);
         }
 
         long failures = store.countFailedBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
@@ -202,7 +202,7 @@ public class DoraCalculator {
                 : rate <= cfrMedium ? DoraBand.MEDIUM
                 : DoraBand.LOW;
 
-        return new DoraMetric("Change Failure Rate",
+        return new DoraMetric("Change Fail Rate",
                 String.format(Locale.ROOT, "%.1f%%", rate), band, rate);
     }
 
