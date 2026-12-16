@@ -62,7 +62,7 @@ class BranchSettingsTest {
 
         assertEquals("0.0%", calc().changeFailureRate(from, now, ".*").displayValue);
         assertEquals(1.0, calc().deploymentFrequency(from, now, ".*").rawValue, 1e-9);
-        assertEquals("N/A", calc().meanTimeToRestore(from, now, ".*").displayValue);
+        assertEquals("N/A", calc().medianTimeToRestore(from, now, ".*").displayValue);
         assertEquals(3_600_000L + 60_000L + 1000, calc().leadTimeForChanges(from, now, ".*").rawValue,
                 1.0, "only the main build's commit counts");
     }

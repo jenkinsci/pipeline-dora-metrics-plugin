@@ -10,10 +10,11 @@
         <j:set var="avgDuration" value="${it.avgDurationFormatted}"/>
         <j:set var="df" value="${it.deploymentFrequency}"/>
         <j:set var="leadTime" value="${it.leadTime}"/>
-        <j:set var="mttr" value="${it.mttr}"/>
+        <j:set var="mttr" value="${it.medianTimeToRestore}"/>
         <j:set var="cfr" value="${it.changeFailureRate}"/>
         <j:set var="slowestStages" value="${it.slowestStages}"/>
         <j:set var="storeProblem" value="${it.storeProblem}"/>
+        <j:set var="pendingNote" value="${it.pendingNote}"/>
 
         <div class="job-dora">
             <h2>DORA Metrics</h2>
@@ -41,6 +42,9 @@
                     <l:card title="Deployment Frequency">
                         <div class="dora-card-value">${df.displayValue}</div>
                         <span class="dora-card-band" style="background-color: ${df.band.color}">${df.band.label}</span>
+                        <j:if test="${storeProblem == null and pendingNote == null and it.countingProductionStages and df.band.label == 'N/A'}">
+                            <div id="dora-no-deployment" class="dora-card-note">No production deployment in this period</div>
+                        </j:if>
                     </l:card>
 
                     <l:card title="Change Lead Time">
@@ -62,6 +66,9 @@
                     </l:card>
                 </section>
             </div>
+            <j:if test="${storeProblem == null and pendingNote != null}">
+                <div id="dora-names-pending" class="dora-deployments-from" role="status">${pendingNote}</div>
+            </j:if>
 
             <h3>Stage Breakdown</h3>
             <table class="jenkins-table jenkins-table--small">

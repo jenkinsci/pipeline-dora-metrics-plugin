@@ -45,7 +45,7 @@ class TimeToRestoreOverlapTest {
     }
 
     private DoraCalculator.DoraMetric mttr() {
-        return new DoraCalculator(store, null, Collections.emptySet()).meanTimeToRestore(from, to, ".*");
+        return new DoraCalculator(store, null, Collections.emptySet()).medianTimeToRestore(from, to, ".*");
     }
 
     /** The day's time to restore in the trends, which should be what the card shows. */

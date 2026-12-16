@@ -311,7 +311,7 @@ class CustomThresholdsTest {
         store.insertBuild(job, 1, failed, MIN, "FAILURE", "SCM", "main");
         // the fix starts a minute before it ends, restoreMs after the failure started
         store.insertBuild(job, 2, failed + restoreMs - MIN, MIN, "SUCCESS", "SCM", "main");
-        assertBands(job, "a restore of " + restoreMs + " ms", DoraCalculator::meanTimeToRestore,
+        assertBands(job, "a restore of " + restoreMs + " ms", DoraCalculator::medianTimeToRestore,
                 withDefaults, withChanged, changed);
     }
 

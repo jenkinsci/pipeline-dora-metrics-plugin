@@ -44,6 +44,9 @@ public class DoraCalculator {
         }
     }
 
+    /** The name the dashboard and the API give the build failure rate. */
+    public static final String BUILD_FAILURE_RATE = "Build Failure Rate";
+
     /** One job's builds from oldest to newest: by start, then by number when they started together. */
     private static final Comparator<BuildRecord> OLDEST_FIRST =
             Comparator.comparingLong((BuildRecord b) -> b.timestamp).thenComparingInt(b -> b.buildNumber);
@@ -54,6 +57,16 @@ public class DoraCalculator {
     private final JobScope scope;
     /** Set for a single job's figures, which can then be read by job name rather than by pattern. */
     private String onlyJob;
+    /**
+     * Production Stage Pattern when only builds that ran a stage matching it are deployments, or
+     * null. Read once, so every figure of this calculator follows the same setting even when it
+     * is saved while they are worked out.
+     */
+    private String stagePattern;
+    /** The most builds of a period its reads found not checked against the pattern yet. */
+    private long pendingInPeriod;
+    /** By job, the builds before a period not checked yet that a walk of this calculator read. */
+    private final Map<String, Integer> pendingBefore = new java.util.HashMap<>();
 
     public DoraCalculator() {
         this(MetricsStore.getInstance(), DoraGlobalConfiguration.get());
@@ -69,10 +82,14 @@ public class DoraCalculator {
         this(store, config, JobScope.excluding(excludedJobs));
     }
 
+    /** The counts of production deployments read so far, by period, job pattern and stage pattern. */
+    private final java.util.Map<String, long[]> stageCounts = new java.util.HashMap<>();
+
     private DoraCalculator(MetricsStore store, DoraGlobalConfiguration config, JobScope scope) {
         this.store = store;
         this.config = config;
         this.scope = scope;
+        this.stagePattern = DoraGlobalConfiguration.stagePatternInUse(config);
     }
 
     /**
@@ -104,10 +121,21 @@ public class DoraCalculator {
                 days -= daysCut;
             }
         }
-        long successCount = store.countSuccessfulBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
-        if (successCount == 0 && store.countDeployments(fromMs, toMs, jobPattern, scope, branchPattern()) == 0) {
-            // no build ended in success, unstable or failure, so nothing to rate, as for the change failure rate
-            return new DoraMetric("Deployment Frequency", "N/A", DoraBand.NONE, 0);
+        String stagePattern = stagePattern();
+        long successCount;
+        if (stagePattern == null) {
+            successCount = store.countSuccessfulBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
+            if (successCount == 0 && store.countFinishedBuilds(fromMs, toMs, jobPattern, scope, branchPattern()) == 0) {
+                // no build ended in success, unstable or failure, so nothing to rate, as for the change failure rate
+                return new DoraMetric("Deployment Frequency", "N/A", DoraBand.NONE, 0);
+            }
+        } else {
+            long[] deployments = countStageDeployments(fromMs, toMs, jobPattern, stagePattern);
+            successCount = deployments[MetricsStore.SUCCESSFUL_DEPLOYMENTS];
+            if (deployments[MetricsStore.DEPLOYMENTS] == 0) {
+                // no production deploy stage ran, so there is nothing to rate
+                return new DoraMetric("Deployment Frequency", "N/A", DoraBand.NONE, 0);
+            }
         }
         double frequency = successCount / Math.max(1, days);
 
@@ -154,20 +182,30 @@ public class DoraCalculator {
      * measurement, so it is left out here, and the period, the days and the mean all go without it.
      */
     private List<long[]> leadTimes(long fromMs, long toMs, String jobPattern) {
-        List<long[]> rows = onlyJob != null
-                ? store.leadTimesOfJob(onlyJob, fromMs, toMs, jobPattern, scope, branchPattern())
-                : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern());
+        String stagePattern = stagePattern();
+        List<long[]> rows;
+        if (stagePattern == null) {
+            rows = onlyJob != null
+                    ? store.leadTimesOfJob(onlyJob, fromMs, toMs, jobPattern, scope, branchPattern())
+                    : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern());
+        } else {
+            MetricsStore.LeadTimes leads = onlyJob != null
+                    ? store.leadTimesOfJob(onlyJob, fromMs, toMs, jobPattern, scope, branchPattern(), stagePattern)
+                    : store.leadTimes(fromMs, toMs, jobPattern, scope, branchPattern(), stagePattern);
+            leads.pendingBefore().forEach((job, builds) -> pendingBefore.merge(job, builds, Math::max));
+            rows = leads.rows();
+        }
         return rows.stream().filter(row -> row[1] >= 0).toList();
     }
 
     /**
      * Failed Deployment Recovery Time: the median time from the first failure of a run of failures until the build that
      * fixed it finished, with the mean kept beside it. A run of failures that began before the window counts when its fix
-     * lands inside the window. One that is still open is not counted: it has no end yet.
+     * lands inside the window. One that is still open is not counted: it has no end yet. When only builds that ran a
+     * production deploy stage are deployments, it runs over those deployments alone.
      */
-    public DoraMetric meanTimeToRestore(long fromMs, long toMs, String jobPattern) {
-        long[] restoreTimes = restores(buildsFor(fromMs, toMs, jobPattern), fromMs).stream()
-                .mapToLong(r -> r[1]).toArray();
+    public DoraMetric medianTimeToRestore(long fromMs, long toMs, String jobPattern) {
+        long[] restoreTimes = restoreTimes(fromMs, toMs, jobPattern).stream().mapToLong(r -> r[1]).toArray();
 
         if (restoreTimes.length == 0) {
             return new DoraMetric("Failed Deployment Recovery Time", "N/A", DoraBand.NONE, 0);
@@ -189,16 +227,67 @@ public class DoraCalculator {
     }
 
     /**
+     * The recoveries {@link #medianTimeToRestore} works out, as {@code [start of the build that ended
+     * one, time to restore]}, one for each, in no order.
+     */
+    public List<long[]> restoreTimes(long fromMs, long toMs, String jobPattern) {
+        String stagePattern = stagePattern();
+        List<BuildRecord> walked = stagePattern == null
+                ? buildsFor(fromMs, toMs, jobPattern)
+                : deploymentsFor(fromMs, toMs, jobPattern, stagePattern);
+        return restores(walked, fromMs, toMs, jobPattern, stagePattern);
+    }
+
+    /**
      * Change Fail Rate: failed deployments as a share of all deployments. Aborted and
-     * not-built builds deployed nothing, so they count toward neither.
+     * not-built builds deployed nothing, so they count toward neither. When only builds that ran a
+     * production deploy stage are deployments, a build that ran none counts toward neither too.
      */
     public DoraMetric changeFailureRate(long fromMs, long toMs, String jobPattern) {
-        long total = store.countDeployments(fromMs, toMs, jobPattern, scope, branchPattern());
-        if (total == 0) {
-            return new DoraMetric("Change Fail Rate", "N/A", DoraBand.NONE, 0);
+        String stagePattern = stagePattern();
+        if (stagePattern == null) {
+            return failureRate("Change Fail Rate", fromMs, toMs, jobPattern);
         }
+        long[] deployments = countStageDeployments(fromMs, toMs, jobPattern, stagePattern);
+        return rate("Change Fail Rate", deployments[MetricsStore.FAILED_DEPLOYMENTS], deployments[MetricsStore.DEPLOYMENTS]);
+    }
 
-        long failures = store.countFailedBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
+    /**
+     * The production deployments of a period as the store counts them, read once for each period
+     * this calculator is asked about, so the frequency and the fail rate of one request share them,
+     * and the builds not checked against the pattern yet noted.
+     */
+    private long[] countStageDeployments(long fromMs, long toMs, String jobPattern, String stagePattern) {
+        String key = fromMs + " " + toMs + " " + jobPattern + " " + stagePattern;
+        long[] counts = stageCounts.get(key);
+        if (counts == null) {
+            counts = store.countStageDeployments(fromMs, toMs, jobPattern, scope, branchPattern(), stagePattern);
+            stageCounts.put(key, counts);
+        }
+        notePending(counts[MetricsStore.PENDING_BUILDS]);
+        return counts.clone();
+    }
+
+    /**
+     * Build Failure Rate: failed builds as a share of the builds that passed, were unstable or
+     * failed, which is Change Fail Rate when every successful build is a deployment. The band it
+     * carries is that of Change Fail Rate's thresholds, but DORA's bands rate deployments, so the
+     * pages and the API do not show it.
+     */
+    public DoraMetric buildFailureRate(long fromMs, long toMs, String jobPattern) {
+        return failureRate(BUILD_FAILURE_RATE, fromMs, toMs, jobPattern);
+    }
+
+    private DoraMetric failureRate(String name, long fromMs, long toMs, String jobPattern) {
+        long total = store.countFinishedBuilds(fromMs, toMs, jobPattern, scope, branchPattern());
+        return rate(name, total == 0 ? 0 : store.countFailedBuilds(fromMs, toMs, jobPattern, scope, branchPattern()), total);
+    }
+
+    /** {@code failures} as a share of {@code total}, rated against the Change Fail Rate thresholds. */
+    private DoraMetric rate(String name, long failures, long total) {
+        if (total == 0) {
+            return new DoraMetric(name, "N/A", DoraBand.NONE, 0);
+        }
         double rate = (double) failures / total * 100;
 
         double cfrElite = config != null ? config.getCfrElitePercent() : 5.0;
@@ -210,8 +299,7 @@ public class DoraCalculator {
                 : rate <= cfrMedium ? DoraBand.MEDIUM
                 : DoraBand.LOW;
 
-        return new DoraMetric("Change Fail Rate",
-                String.format(Locale.ROOT, "%.1f%%", rate), band, rate);
+        return new DoraMetric(name, String.format(Locale.ROOT, "%.1f%%", rate), band, rate);
     }
 
     /**
@@ -222,6 +310,22 @@ public class DoraCalculator {
         List<BuildRecord> builds = onlyJob != null
                 ? store.getBuilds(onlyJob, fromMs, toMs)
                 : store.getAllBuilds(fromMs, toMs, scope);
+        return filtered(builds, jobPattern);
+    }
+
+    /**
+     * As {@link #buildsFor}, the production deployments in the window, each with its deployment's
+     * result, when only builds that ran a production deploy stage are deployments, and the builds
+     * not checked against the pattern yet, as PENDING, which it notes.
+     */
+    private List<BuildRecord> deploymentsFor(long fromMs, long toMs, String jobPattern, String stagePattern) {
+        List<BuildRecord> deployments = filtered(store.stageDeployments(onlyJob, fromMs, toMs, scope, stagePattern), jobPattern);
+        notePending(deployments.stream().filter(d -> MetricsStore.PENDING.equals(d.result)).count());
+        return deployments;
+    }
+
+    /** The builds the job pattern and the production branches let through. */
+    private List<BuildRecord> filtered(List<BuildRecord> builds, String jobPattern) {
         if (!".*".equals(jobPattern) && jobPattern != null && !builds.isEmpty()) {
             java.util.regex.Pattern job = java.util.regex.Pattern.compile(jobPattern);
             builds = builds.stream()
@@ -242,12 +346,31 @@ public class DoraCalculator {
      * from the first failure of a run of failures until the build that fixed it finished.
      * Builds are taken in the order they finished and, as on the job page, the newest one
      * decides: a failure that finishes after a newer build has passed opens nothing, and an
-     * older build that passes late does not fix a newer failure.
+     * older build that passes late does not fix a newer failure. With a stage pattern the
+     * records are production deployments, each with its deployment's result, and so are the
+     * failures still open when the window starts. A build not checked against the pattern yet is
+     * neither a failure nor a success, but it may have been either, so every recovery of its job
+     * that ends after it does is left out. One from the job's last successful deployment before
+     * the window to the window's start decides the failure still open at the start, whatever its
+     * end, so it counts as ending when the window starts, and every recovery of its job in the
+     * window is left out.
      */
-    private List<long[]> restores(List<BuildRecord> builds, long fromMs) {
+    private List<long[]> restores(List<BuildRecord> builds, long fromMs, long toMs, String jobPattern,
+                                  String stagePattern) {
         Map<String, List<BuildRecord>> byJob = builds.stream()
                 .collect(Collectors.groupingBy(b -> b.jobName));
-        Map<String, Long> openAtStart = store.failureStreaksOpenAt(fromMs, scope, branchPattern());
+        Map<String, Long> openAtStart;
+        Map<String, Long> pendingEnds;
+        if (stagePattern == null) {
+            openAtStart = store.failureStreaksOpenAt(fromMs, scope, branchPattern());
+            pendingEnds = Map.of();
+        } else {
+            MetricsStore.OpenFailures open = store.failureStreaksOpenAt(onlyJob, fromMs, toMs, jobPattern, scope,
+                    branchPattern(), stagePattern);
+            open.pendingBefore().forEach((job, pending) -> pendingBefore.merge(job, pending, Math::max));
+            openAtStart = open.starts();
+            pendingEnds = open.firstPendingEnd();
+        }
 
         List<long[]> restores = new ArrayList<>();
         for (Map.Entry<String, List<BuildRecord>> entry : byJob.entrySet()) {
@@ -256,6 +379,15 @@ public class DoraCalculator {
                     .thenComparing(OLDEST_FIRST));
             // a run of failures open before the window began before every build in it
             Long failureStart = openAtStart.get(entry.getKey());
+            // one before the window counts as ending when the window starts, whatever its own end
+            Long endBefore = pendingEnds.get(entry.getKey());
+            Long firstPendingEnd = endBefore == null ? null : Math.min(endBefore, fromMs);
+            for (BuildRecord build : jobBuilds) {
+                if (MetricsStore.PENDING.equals(build.result)) {
+                    long end = build.timestamp + build.durationMs;
+                    firstPendingEnd = firstPendingEnd == null ? end : Math.min(firstPendingEnd, end);
+                }
+            }
             BuildRecord newestFailure = null;
             BuildRecord newestSuccess = null;
             for (BuildRecord build : jobBuilds) {
@@ -272,7 +404,10 @@ public class DoraCalculator {
                         newestSuccess = build;
                     }
                     if (failureStart != null && (newestFailure == null || isNewer(build, newestFailure))) {
-                        restores.add(new long[] {build.timestamp, build.timestamp + build.durationMs - failureStart});
+                        long end = build.timestamp + build.durationMs;
+                        if (firstPendingEnd == null || end < firstPendingEnd) {
+                            restores.add(new long[] {build.timestamp, end - failureStart});
+                        }
                         failureStart = null;
                         newestFailure = null;
                     }
@@ -292,6 +427,16 @@ public class DoraCalculator {
      */
     public DoraCalculator forJob(String jobName) {
         this.onlyJob = jobName;
+        return this;
+    }
+
+    /**
+     * Counts deployments with {@code stagePattern}, as {@link DoraGlobalConfiguration#stagePatternInUse}
+     * gave it, or with every successful build when it is null, so the figures of one page follow
+     * the setting as it was read once for the page.
+     */
+    public DoraCalculator countingStagesOf(String stagePattern) {
+        this.stagePattern = stagePattern;
         return this;
     }
 
@@ -326,6 +471,7 @@ public class DoraCalculator {
     /**
      * The four metrics day by day across the window, every day present, each build counted on
      * the day it started in {@code zone}, with the same filters as the whole-period metrics.
+     * When only builds that ran a production deploy stage are deployments, all four follow them.
      */
     public java.util.SortedMap<LocalDate, Day> dailyMetrics(long fromMs, long toMs, String jobPattern, ZoneId zone) {
         java.util.SortedMap<LocalDate, Day> days = new java.util.TreeMap<>();
@@ -333,8 +479,11 @@ public class DoraCalculator {
         for (LocalDate d = Instant.ofEpochMilli(fromMs).atZone(zone).toLocalDate(); !d.isAfter(last); d = d.plusDays(1)) {
             days.put(d, new Day());
         }
-        List<BuildRecord> builds = buildsFor(fromMs, toMs, jobPattern);
-        for (BuildRecord b : builds) {
+        String stagePattern = stagePattern();
+        List<BuildRecord> deployments = stagePattern == null
+                ? buildsFor(fromMs, toMs, jobPattern)
+                : deploymentsFor(fromMs, toMs, jobPattern, stagePattern);
+        for (BuildRecord b : deployments) {
             Day day = days.get(Instant.ofEpochMilli(b.timestamp).atZone(zone).toLocalDate());
             if (day == null) continue;
             if (b.isSuccess()) day.deployments++;
@@ -346,7 +495,7 @@ public class DoraCalculator {
             if (day == null) continue;
             day.leadTimes.add(lead[1]);
         }
-        for (long[] restore : restores(builds, fromMs)) {
+        for (long[] restore : restores(deployments, fromMs, toMs, jobPattern, stagePattern)) {
             Day day = days.get(Instant.ofEpochMilli(restore[0]).atZone(zone).toLocalDate());
             if (day == null) continue;
             day.restoreTimes.add(restore[1]);
@@ -382,6 +531,47 @@ public class DoraCalculator {
             return String.format(Locale.ROOT, "%.1f/week", perDay * 7);
         }
         return String.format(Locale.ROOT, "%.1f/month", perDay * 30);
+    }
+
+    /**
+     * Production Stage Pattern when only builds that ran a stage matching it are deployments, or
+     * null when every successful build is one, as it is by default.
+     */
+    private String stagePattern() {
+        return stagePattern;
+    }
+
+    /** The pattern this calculator counts deployments with, or null when every successful build is one. */
+    public String stagePatternInUse() {
+        return stagePattern;
+    }
+
+    private void notePending(long builds) {
+        pendingInPeriod = Math.max(pendingInPeriod, builds);
+    }
+
+    /**
+     * How many builds the figures worked out so far left out because they are not checked
+     * against Production Stage Pattern yet: those of the period, and those before it that a lead
+     * time or a recovery could have started from. They are left out of every figure, so counts may be low, and
+     * rates and times cover the checked builds only. 0 outside stage mode.
+     */
+    public long pendingBuilds() {
+        long before = 0;
+        for (int builds : pendingBefore.values()) {
+            before += builds;
+        }
+        return pendingInPeriod + before;
+    }
+
+    /** Where deployments come from with {@code config}: every_build or production_stage. */
+    public static String deploymentsFrom(DoraGlobalConfiguration config) {
+        return DoraGlobalConfiguration.stagePatternInUse(config) == null ? "every_build" : "production_stage";
+    }
+
+    /** Where this calculator's deployments come from, as the overview says it: every_build or production_stage. */
+    public String deploymentsFrom() {
+        return stagePattern == null ? "every_build" : "production_stage";
     }
 
     /**

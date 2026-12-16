@@ -118,7 +118,7 @@ class DoraCalculatorTest {
         store.insertBuild("mttr-job", 1, now - 600000, 5000, "FAILURE", "SCM", "main");
         store.insertBuild("mttr-job", 2, now, 5000, "SUCCESS", "SCM", "main");
 
-        DoraCalculator.DoraMetric mttr = calc.meanTimeToRestore(now - 700000, now + 1000, ".*");
+        DoraCalculator.DoraMetric mttr = calc.medianTimeToRestore(now - 700000, now + 1000, ".*");
         assertNotEquals("N/A", mttr.displayValue);
         assertEquals(DoraCalculator.DoraBand.ELITE, mttr.band); // 10 min < 1 hour = Elite
     }
@@ -128,7 +128,7 @@ class DoraCalculatorTest {
         long now = System.currentTimeMillis();
         store.insertBuild("mttr-ok", 1, now, 5000, "SUCCESS", "SCM", "main");
 
-        DoraCalculator.DoraMetric mttr = calc.meanTimeToRestore(now - 1000, now + 1000, "mttr-ok");
+        DoraCalculator.DoraMetric mttr = calc.medianTimeToRestore(now - 1000, now + 1000, "mttr-ok");
         assertEquals("N/A", mttr.displayValue);
         assertEquals(DoraCalculator.DoraBand.NONE, mttr.band); // no failures, nothing to rate
     }
@@ -169,12 +169,12 @@ class DoraCalculatorTest {
         config.setIgnoreDisabledPipelines(false);
         DoraCalculator everything = new DoraCalculator();
         assertEquals(42.857, everything.changeFailureRate(from, to, ".*").rawValue, 0.01);
-        assertTrue(everything.meanTimeToRestore(from, to, ".*").rawValue > 0);
+        assertTrue(everything.medianTimeToRestore(from, to, ".*").rawValue > 0);
 
         config.setIgnoreDisabledPipelines(true);
         DoraCalculator filtered = new DoraCalculator();
         assertEquals(0.0, filtered.changeFailureRate(from, to, ".*").rawValue, 0.001);
-        assertEquals(0.0, filtered.meanTimeToRestore(from, to, ".*").rawValue, 0.001);
+        assertEquals(0.0, filtered.medianTimeToRestore(from, to, ".*").rawValue, 0.001);
         assertEquals(3.0 / 30, filtered.deploymentFrequency(from, to, ".*").rawValue, 0.01);
         config.setIgnoreDisabledPipelines(false); // reset
     }
@@ -286,7 +286,7 @@ class DoraCalculatorTest {
         recovery("r2", fix, 20 * MINUTE);
         recovery("r3", fix, 30 * HOUR);
 
-        DoraCalculator.DoraMetric m = calc.meanTimeToRestore(fix - 5 * DAY, System.currentTimeMillis(), ".*");
+        DoraCalculator.DoraMetric m = calc.medianTimeToRestore(fix - 5 * DAY, System.currentTimeMillis(), ".*");
         assertEquals(20 * MINUTE, m.rawValue, 0.0, "the middle one of three, where the mean is 10.2h");
         assertEquals("20m 0s", m.displayValue);
         assertEquals(DoraCalculator.DoraBand.ELITE, m.band, "20 minutes is under the hour Elite needs");
@@ -315,7 +315,7 @@ class DoraCalculatorTest {
         recovery("e3", fix, 40 * MINUTE);
         recovery("e4", fix, 30 * HOUR);
 
-        DoraCalculator.DoraMetric m = calc.meanTimeToRestore(fix - 5 * DAY, System.currentTimeMillis(), ".*");
+        DoraCalculator.DoraMetric m = calc.medianTimeToRestore(fix - 5 * DAY, System.currentTimeMillis(), ".*");
         assertEquals(30 * MINUTE, m.rawValue, 0.0, "20m and 40m in the middle, where the mean is 7.8h");
         assertEquals("30m 0s", m.displayValue);
         assertEquals(30 * MINUTE, (long) dayOf(fix).restoreTimeMs());
@@ -330,7 +330,7 @@ class DoraCalculatorTest {
         deployment("h4", at, HOUR + 1);
 
         long now = System.currentTimeMillis();
-        assertEquals(10 * MINUTE + 1, calc.meanTimeToRestore(at - 5 * DAY, now, "h1|h2").rawValue, 0.0,
+        assertEquals(10 * MINUTE + 1, calc.medianTimeToRestore(at - 5 * DAY, now, "h1|h2").rawValue, 0.0,
                 "half a millisecond rounds up");
         assertEquals(HOUR + 1, calc.leadTimeForChanges(at - 5 * DAY, now, "h3|h4").rawValue, 0.0);
         DoraCalculator.Day day = dayOf(at);

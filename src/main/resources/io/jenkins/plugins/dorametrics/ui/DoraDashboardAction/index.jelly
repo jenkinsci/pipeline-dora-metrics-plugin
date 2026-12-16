@@ -7,8 +7,10 @@
 
         <j:set var="df" value="${it.deploymentFrequency}"/>
         <j:set var="leadTime" value="${it.leadTime}"/>
-        <j:set var="mttr" value="${it.mttr}"/>
+        <j:set var="mttr" value="${it.medianTimeToRestore}"/>
         <j:set var="cfr" value="${it.changeFailureRate}"/>
+        <j:set var="buildRate" value="${it.buildFailureRate}"/>
+        <j:set var="pendingNote" value="${it.pendingNote}"/>
         <j:set var="slowestPipelines" value="${it.slowestPipelines}"/>
         <j:set var="mostFailingPipelines" value="${it.mostFailingPipelines}"/>
         <j:set var="mostImprovedPipelines" value="${it.mostImprovedPipelines}"/>
@@ -76,9 +78,19 @@
                         <div class="dora-card-value" id="kpi-cfr-value">${cfr.displayValue}</div>
                         <span class="dora-card-band" id="kpi-cfr-band" style="background-color: ${cfr.band.color}">${cfr.band.label}</span>
                         <canvas class="dora-sparkline" id="spark-cfr" role="img" aria-label="Change fail rate by day over the selected period"></canvas>
+                        <j:if test="${buildRate != null}">
+                            <div id="dora-build-failure-rate" class="dora-card-note">${buildRate.name}: <span id="kpi-bfr-value">${buildRate.displayValue}</span></div>
+                        </j:if>
                     </l:card>
                 </section>
             </div>
+            <j:set var="stagePattern" value="${it.productionStagePattern}"/>
+            <j:if test="${stagePattern != null}">
+                <div id="dora-deployments-from" class="dora-deployments-from" data-pending-one="${it.pendingOne}" data-pending-many="${it.pendingMany}">Deployments: builds that ran a stage matching <code>${stagePattern}</code>. A job that never recorded a stage counts when its name matches.</div>
+                <j:if test="${pendingNote != null}">
+                    <div id="dora-names-pending" class="dora-deployments-from" role="status">${pendingNote}</div>
+                </j:if>
+            </j:if>
 
             <!-- Trends -->
             <div class="dora-section">

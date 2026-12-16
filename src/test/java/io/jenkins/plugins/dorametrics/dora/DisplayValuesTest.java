@@ -81,7 +81,7 @@ class DisplayValuesTest {
     @Test
     void noDataIsNotRatedAsAnyBand() {
         assertEquals(DoraBand.NONE, calc().leadTimeForChanges(now - DAY, now, ".*").band);
-        assertEquals(DoraBand.NONE, calc().meanTimeToRestore(now - DAY, now, ".*").band);
+        assertEquals(DoraBand.NONE, calc().medianTimeToRestore(now - DAY, now, ".*").band);
         assertEquals(DoraBand.NONE, calc().changeFailureRate(now - DAY, now, ".*").band);
         assertEquals("N/A", DoraBand.NONE.label);
     }

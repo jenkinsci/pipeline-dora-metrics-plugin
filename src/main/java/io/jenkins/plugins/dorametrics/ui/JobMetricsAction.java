@@ -59,8 +59,9 @@ public class JobMetricsAction implements Action {
      * disabled and left out of the global metrics.
      */
     private DoraCalculator perJobCalculator() {
-        return new DoraCalculator(MetricsStore.getInstance(), DoraGlobalConfiguration.get(), java.util.Collections.emptySet())
-                .forJob(job.getFullName());
+        return RequestFigures.get().calculator("job " + job.getFullName(),
+                () -> new DoraCalculator(MetricsStore.getInstance(), DoraGlobalConfiguration.get(), java.util.Collections.emptySet())
+                        .forJob(job.getFullName()));
     }
 
     private String jobPattern() {
@@ -98,6 +99,20 @@ public class JobMetricsAction implements Action {
         return storeFailed ? StoreUnavailableException.MESSAGE : null;
     }
 
+    /**
+     * What the tab says about the builds its figures left out because their names are not
+     * checked against Production Stage Pattern yet, or null when none were. index.jelly works out
+     * every figure before it asks.
+     */
+    public String getPendingNote() {
+        return storeFailed ? null : DoraDashboardAction.pendingNote(perJobCalculator().pendingBuilds());
+    }
+
+    /** Whether only builds that ran a production deploy stage are deployments, so N/A can say none ran. */
+    public boolean isCountingProductionStages() {
+        return RequestFigures.get().stagePattern != null;
+    }
+
     private static DoraMetric notAvailable(String name) {
         return new DoraMetric(name, "N/A", DoraCalculator.DoraBand.NONE, 0);
     }
@@ -112,8 +127,8 @@ public class JobMetricsAction implements Action {
                 notAvailable("Change Lead Time"));
     }
 
-    public DoraMetric getMttr() {
-        return read(() -> perJobCalculator().meanTimeToRestore(thirtyDaysAgo(), now(), jobPattern()),
+    public DoraMetric getMedianTimeToRestore() {
+        return read(() -> perJobCalculator().medianTimeToRestore(thirtyDaysAgo(), now(), jobPattern()),
                 notAvailable("Failed Deployment Recovery Time"));
     }
 
@@ -161,7 +176,7 @@ public class JobMetricsAction implements Action {
         return getBuilds().stream().filter(BuildRecord::isFailure).count();
     }
 
-    private long now() { return System.currentTimeMillis(); }
+    private long now() { return RequestFigures.get().now; }
     private long thirtyDaysAgo() { return now() - (30L * 86400_000); }
 
     @Extension

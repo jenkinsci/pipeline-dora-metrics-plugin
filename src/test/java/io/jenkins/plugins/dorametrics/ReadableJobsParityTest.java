@@ -150,7 +150,7 @@ class ReadableJobsParityTest {
             for (String pattern : PATTERNS) {
                 out.add(metric(calc.deploymentFrequency(p[0], p[1], pattern)));
                 out.add(metric(calc.leadTimeForChanges(p[0], p[1], pattern)));
-                out.add(metric(calc.meanTimeToRestore(p[0], p[1], pattern)));
+                out.add(metric(calc.medianTimeToRestore(p[0], p[1], pattern)));
                 out.add(metric(calc.changeFailureRate(p[0], p[1], pattern)));
             }
             calc.dailyMetrics(p[0], p[1], ".*", ZoneOffset.UTC).forEach((date, day) -> out.add(date + " "

@@ -60,7 +60,7 @@ class UnreadableReadsTest {
             "insertBuild(String,int,long,long,String,String,String)",
             "insertStage(long,String,long,String)", "insertCommit(long,String,long)",
             "insertCommit(long,String,String,long)", "renameJob(String,String)",
-            "detachDeletedJob(String,long)", "cleanup(long)");
+            "detachDeletedJob(String,long)", "cleanup(long)", "useStagePattern(String)", "isStagePatternStuck(String)");
 
     @TempDir
     Path dir;
@@ -154,8 +154,8 @@ class UnreadableReadsTest {
         reads.put("countTotalBuilds(long,long,String,Set)", () -> store.countTotalBuilds(from, now, ".*", none));
         reads.put("countTotalBuilds(long,long,String,Set,String)", () -> store.countTotalBuilds(from, now, ".*", none, "main"));
         reads.put("countTotalBuilds(long,long,String,JobScope,String)", () -> store.countTotalBuilds(from, now, ".*", all, null));
-        reads.put("countDeployments(long,long,String,Set,String)", () -> store.countDeployments(from, now, ".*", none, null));
-        reads.put("countDeployments(long,long,String,JobScope,String)", () -> store.countDeployments(from, now, ".*", all, "main"));
+        reads.put("countFinishedBuilds(long,long,String,Set,String)", () -> store.countFinishedBuilds(from, now, ".*", none, null));
+        reads.put("countFinishedBuilds(long,long,String,JobScope,String)", () -> store.countFinishedBuilds(from, now, ".*", all, "main"));
         reads.put("countFailedBuilds(long,long,String)", () -> store.countFailedBuilds(from, now, ".*"));
         reads.put("countFailedBuilds(long,long,String,Set)", () -> store.countFailedBuilds(from, now, ".*", none));
         reads.put("countFailedBuilds(long,long,String,Set,String)", () -> store.countFailedBuilds(from, now, ".*", none, "main"));
@@ -168,6 +168,16 @@ class UnreadableReadsTest {
         reads.put("leadTimes(long,long,String,JobScope,String)", () -> store.leadTimes(from, now, "app", all, "main"));
         reads.put("leadTimesOfJob(String,long,long,String,JobScope,String)",
                 () -> store.leadTimesOfJob("app", from, now, "^app$", all, null));
+        String stage = "(?i).*build.*";
+        reads.put("leadTimes(long,long,String,JobScope,String,String)", () -> store.leadTimes(from, now, ".*", all, null, stage));
+        reads.put("leadTimesOfJob(String,long,long,String,JobScope,String,String)",
+                () -> store.leadTimesOfJob("app", from, now, "^app$", all, "main", stage));
+        reads.put("countStageDeployments(long,long,String,JobScope,String,String)",
+                () -> store.countStageDeployments(from, now, ".*", all, "main", stage));
+        reads.put("stageDeployments(String,long,long,JobScope,String)", () -> store.stageDeployments("app", from, now, all, stage));
+        reads.put("checkStageNames(String)", () -> store.checkStageNames(stage));
+        reads.put("failureStreaksOpenAt(String,long,long,String,JobScope,String,String)",
+                () -> store.failureStreaksOpenAt("app", from, now, ".*", all, "main", stage));
         reads.put("getJobStats(long,long,int,String)", () -> store.getJobStats(from, now, 10, "avg_dur DESC"));
         reads.put("getJobStats(long,long,int,String,Set)", () -> store.getJobStats(from, now, 10, "failure_rate DESC", none));
         reads.put("getJobStats(long,long,int,String,JobScope)", () -> store.getJobStats(from, now, 10, "avg_dur DESC", all));

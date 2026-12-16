@@ -37,7 +37,7 @@ class JobTabFiguresTest {
         List<String> out = new ArrayList<>();
         out.add(metric(calc.deploymentFrequency(q.from(), q.to(), pattern)));
         out.add(metric(calc.leadTimeForChanges(q.from(), q.to(), pattern)));
-        out.add(metric(calc.meanTimeToRestore(q.from(), q.to(), pattern)));
+        out.add(metric(calc.medianTimeToRestore(q.from(), q.to(), pattern)));
         out.add(metric(calc.changeFailureRate(q.from(), q.to(), pattern)));
         calc.dailyMetrics(q.from(), q.to(), pattern, ZoneOffset.UTC).forEach((day, d) -> out.add(day + " "
                 + d.deployments() + " " + d.changeFailureRate() + " " + d.leadTimeMs() + " " + d.restoreTimeMs()));
