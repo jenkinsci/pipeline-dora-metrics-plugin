@@ -1,5 +1,6 @@
 package io.jenkins.plugins.dorametrics.store;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -49,8 +50,25 @@ class StageNameClassifierTest {
 
     private final long now = System.currentTimeMillis();
 
+    /** The stores this test opened. */
+    private final List<MetricsStore> opened = new ArrayList<>();
+
     private MetricsStore store(String file) {
-        return new MetricsStore("jdbc:sqlite:" + dir.resolve(file));
+        MetricsStore store = new MetricsStore("jdbc:sqlite:" + dir.resolve(file));
+        opened.add(store);
+        return store;
+    }
+
+    /**
+     * Stops the check of every store this test opened, passed or failed. A retry left scheduled
+     * would run once the folder is gone and log its failure into the next test.
+     */
+    @AfterEach
+    void stopTheChecks() {
+        for (MetricsStore store : opened) {
+            store.classifier.stop(5000);
+            store.close();
+        }
     }
 
     /** The deployments of the last day as they are now, with the builds not checked yet when there are any. */
@@ -330,6 +348,8 @@ class StageNameClassifierTest {
         assertEquals("successful 0, all 0", counts(store, PATTERN));
         long stages = count(file, "SELECT MAX(id) FROM stages");
         long builds = count(file, "SELECT MAX(id) FROM builds");
+        // unchecked, so the two builds start no run that answers them before the hook below is in place
+        store.useStagePattern(null);
         ProbeBuilds.build(store, "app", 2, now - 4 * HOUR, "SUCCESS", "Smoke test=SUCCESS");
         ProbeBuilds.build(store, "app", 3, now - 3 * HOUR, "SUCCESS", "Build=SUCCESS");
         // as the run commits, the file goes back to a copy taken when the marks were where they are,
@@ -644,6 +664,11 @@ class StageNameClassifierTest {
             release.countDown();
             holder.join(10_000);
             assertTrue(caughtUpBySelf(store), "it goes on once the database is free");
+            // the run logs that it goes on after the commit that caught it up, so wait for the run
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (log.count("goes on") == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
             List<String> warnings = log.at(Level.WARNING);
             assertEquals(1, warnings.size(), "one warning for the whole time: " + log.lines);
             assertTrue(warnings.get(0).contains("Another write in Jenkins kept the database busy"), "with why: " + warnings);
