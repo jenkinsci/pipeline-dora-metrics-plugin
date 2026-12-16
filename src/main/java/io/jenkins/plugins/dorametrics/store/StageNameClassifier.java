@@ -357,6 +357,7 @@ final class StageNameClassifier {
 
     /** The state row: what the answers are for and how far they go. */
     static final class State {
+        @SuppressWarnings("lgtm[jenkins/plaintext-storage]") // the pattern the answers are for, not a credential
         final String key;
         final long generation;
         final String fileId;
