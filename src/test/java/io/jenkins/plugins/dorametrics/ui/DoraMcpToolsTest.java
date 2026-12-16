@@ -288,6 +288,10 @@ class DoraMcpToolsTest {
             assertTrue(trends.getString("description").contains("The two times are that day's medians."), trends.toString());
             String job = trends.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("job").getString("description");
             assertTrue(job.contains("as getJobs gives it in fullName") && job.contains("Case matters."), job);
+            // in stage mode only some day figures follow deployments
+            assertTrue(trends.getString("description").contains("deployments, change_failure_rate, lead_time_ms and "
+                    + "restore_time_ms follow production deployments, while total_builds, successful, failed and "
+                    + "avg_duration_ms stay builds"), trends.toString());
         }
     }
 

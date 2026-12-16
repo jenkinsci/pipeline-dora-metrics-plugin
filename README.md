@@ -10,8 +10,8 @@ A Jenkins plugin that works out the four DORA metrics and other pipeline metrics
 
 Named and grouped as in [DORA's guide to the metrics](https://dora.dev/guides/dora-metrics/). The dashboard and the job tab show the first three under Throughput and Change Fail Rate under Instability.
 
-- Deployment Frequency: successful builds of tracked jobs per day of the period, leaving out the days older than Data Retention
-- Change Lead Time: the median time from the earliest commit since the job's previous successful build to the end of the next successful build
+- Deployment Frequency: successful builds of tracked jobs per day of the period, or successful deployments with **Count Deployments From a Production Stage** checked, leaving out the days older than Data Retention
+- Change Lead Time: the median time from the earliest commit since the job's previous successful build to the end of the next successful build. With **Count Deployments From a Production Stage** checked, both of those builds are successful deployments
 - Failed Deployment Recovery Time: the median time from the start of a job's first failed build to the end of the first newer build that passed. As on the job page, the newest finished build decides, so a failure that finishes after a newer build has passed does not count, and an older build that passes late does not end a newer failure. Unstable and aborted builds neither start nor end it, and a failure not fixed yet is not counted. With **Count Deployments From a Production Stage** checked it runs over deployments instead, as described below, so a build aborted after its deploy stage failed starts it and one aborted after its deploy stages passed ends it. DORA called it time to restore, or MTTR, before its 2023 report
 - Change Fail Rate: failed builds as a share of successful, unstable and failed ones. Builds that were aborted or not built are left out. With **Count Deployments From a Production Stage** checked it is failed deployments as a share of all deployments instead, as described below, so an aborted build counts by what its deploy stages did
 - Each one rated Elite, High, Medium or Low against thresholds you can change
@@ -74,6 +74,7 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 - Excluded job pattern (regex)
 - Folder-based job selection
 - Branch filtering, off by default
+- Deployments counted from a production stage, off by default
 - Customizable DORA band thresholds
 - Cloud storage export (S3-compatible, HTTP endpoint) with Jenkins Credentials
 
@@ -156,7 +157,7 @@ connected to Jenkins over MCP can read the same data through four read-only tool
 
 | Tool | Returns the JSON of | Parameters |
 |---|---|---|
-| `getDoraOverview` | `/dora-api/overview`, the four DORA metrics with their bands and where deployments come from | `days` or `from` and `to`, `tz` |
+| `getDoraOverview` | `/dora-api/overview`, the four DORA metrics with their bands, where deployments come from and the build failure rate | `days` or `from` and `to`, `tz` |
 | `getDoraPipelineRankings` | `/dora-api/pipelines`, the slowest, most failing, flakiest and most improved pipelines | `days` or `from` and `to`, `tz`, `limit` |
 | `getDoraStageRankings` | `/dora-api/stages`, the slowest and most failing stages | `days` or `from` and `to`, `tz`, `limit` |
 | `getDoraTrends` | `/dora-api/trends`, every day of the period with its builds and DORA metrics | `job`, `days` or `from` and `to`, `tz` |

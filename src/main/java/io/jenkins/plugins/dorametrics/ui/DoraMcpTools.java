@@ -169,8 +169,10 @@ public class DoraMcpTools implements McpServerExtension {
                     + "is null, and so is avg_duration_ms on a day without builds. Covers every job you can read, "
                     + "or the one job given. A period of more than "
                     + MAX_TREND_DAYS + " days is refused, so split a longer one into ranges with from and to. "
-                    + "When deployments_from in getDoraOverview is production_stage, the answer also has pending_builds "
-                    + "and stage_names_pending, as getDoraOverview describes them. "
+                    + "When deployments_from in getDoraOverview is production_stage, deployments, change_failure_rate, "
+                    + "lead_time_ms and restore_time_ms follow production deployments, while total_builds, successful, "
+                    + "failed and avg_duration_ms stay builds, and the answer also has pending_builds and "
+                    + "stage_names_pending, as getDoraOverview describes them. "
                     + "Same JSON as GET /dora-api/trends." + UNREADABLE + AUTHORED,
             permissions = OVERALL_READ,
             annotations = @Tool.Annotations(title = "DORA trends", readOnlyHint = true,
