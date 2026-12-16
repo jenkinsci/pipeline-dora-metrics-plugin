@@ -150,6 +150,7 @@ function loadAll(initial) {
         updateKpiCard('mttr', data.mttr);
         updateKpiCard('cfr', data.change_failure_rate);
         showRangeNote(data.retention_days);
+        showNamesPending(data.pending_builds);
     });
 
     load('/dora-api/trends?' + q, 'charts', 'charts', function(data) {
@@ -228,6 +229,27 @@ function showRangeNote(retentionDays) {
             + 'Deployment Frequency is per day over those ' + retentionDays + ' days.'
         : '');
     showImprovedNote(retentionDays);
+}
+
+// In stage mode the figures leave out the builds whose names are not checked against the
+// pattern yet. Say how many.
+function showNamesPending(pending) {
+    var from = document.getElementById('dora-deployments-from');
+    var note = document.getElementById('dora-names-pending');
+    if (!from) return;
+    if (pending > 0) {
+        if (!note) {
+            note = document.createElement('div');
+            note.id = 'dora-names-pending';
+            note.className = 'dora-deployments-from';
+            note.setAttribute('role', 'status');
+            from.parentNode.insertBefore(note, from.nextSibling);
+        }
+        note.textContent = pending === 1 ? from.getAttribute('data-pending-one')
+            : pending + from.getAttribute('data-pending-many');
+    } else if (note) {
+        note.parentNode.removeChild(note);
+    }
 }
 
 // Most Improved compares with the period of the same length just before this one. When that

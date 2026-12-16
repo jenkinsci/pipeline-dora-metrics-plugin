@@ -2,12 +2,17 @@ package io.jenkins.plugins.dorametrics;
 
 import hudson.Extension;
 import hudson.util.FormValidation;
+import io.jenkins.plugins.dorametrics.store.GuardedPattern;
+import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
+import jenkins.model.Jenkins;
 import jenkins.model.GlobalConfiguration;
 import net.sf.json.JSONObject;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.StaplerRequest2;
 import org.kohsuke.stapler.verb.POST;
 
+import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -21,6 +26,18 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     private static final Logger LOGGER = Logger.getLogger(DoraGlobalConfiguration.class.getName());
 
+    /**
+     * Production Stage Pattern when none is set, or when the one set is not a valid regex. It matches
+     * a name that says deploy, promote, rollout or ship and also prod, production, prd or live, in any
+     * order and any case. It leaves out pre-production, non-production, prod-like and prod mirror,
+     * undeploy, pre-deploy and post-deploy, the steps that approve, plan, verify, roll back, register
+     * or notify, and product. A name that says release but not deploy does not count, since a step
+     * such as Build Production Release builds rather than deploys.
+     */
+    public static final String DEFAULT_STAGE_PATTERN = "(?is)(?!.*(pre|non)[-_ .]?prod)(?!.*prod(uction)?[-_ ]?(like|mirror))(?!.*\\b(un|pre|post)[-_ ]?deploy)(?!.*\\b(approv|plan\\b|verif|roll[-_ ]?back|registr|notif))(?=.*(deploy|promot|roll[-_ ]?out|\\bship\\b))(?=.*(prod(?!uct(?!ion|ie))|\\bprd\\b|\\blive\\b)).*";
+    /** How many matching stage names the check of Production Stage Pattern lists. */
+    private static final int STAGES_LISTED = 5;
+
     private String productionJobPattern = ".*";
     private String excludedJobPattern = "";
     private String productionBranchPattern = "main|master";
@@ -29,6 +46,9 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     @Deprecated
     private transient String productionJobLabel;
     private boolean trackAllBranches = true;
+    /** Checked, only builds that ran a stage matching productionStagePattern are deployments. */
+    private boolean deploymentsFromProductionStage;
+    private String productionStagePattern = DEFAULT_STAGE_PATTERN;
     private boolean ignoreDisabledPipelines = false;
     private int retentionDays = 365;
     private int historyImportDays = 30;
@@ -104,6 +124,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         setCfrElitePercent(getCfrElitePercent());
         setCfrHighPercent(getCfrHighPercent());
         setCfrMediumPercent(getCfrMediumPercent());
+        setProductionStagePattern(productionStagePattern);
     }
 
     public static DoraGlobalConfiguration get() {
@@ -122,6 +143,11 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         this.productionBranchPattern = validateRegex(json.optString("productionBranchPattern", "main|master"), "main|master");
         this.productionFolders = json.optString("productionFolders", "");
         this.trackAllBranches = json.optBoolean("trackAllBranches", true);
+        setDeploymentsFromProductionStage(json.optBoolean("deploymentsFromProductionStage", false));
+        // the form leaves the pattern out while the box is unchecked, and the pattern saved stays
+        if (json.has("productionStagePattern")) {
+            setProductionStagePattern(json.optString("productionStagePattern", DEFAULT_STAGE_PATTERN));
+        }
         this.ignoreDisabledPipelines = json.optBoolean("ignoreDisabledPipelines", false);
         this.retentionDays = Math.max(1, json.optInt("retentionDays", 365));
         this.historyImportDays = Math.max(1, json.optInt("historyImportDays", 30));
@@ -149,6 +175,7 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
         compilePatterns();
         save();
+        useStagePattern();
         return true;
     }
 
@@ -279,6 +306,64 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     @SuppressWarnings("lgtm[jenkins/no-permission-check]")
     public FormValidation doCheckProductionBranchPattern(@QueryParameter String value) {
         return validateRegexField(value, "main|master");
+    }
+
+    /**
+     * Checks the syntax for anyone who can see the form. While Count Deployments From a Production
+     * Stage is unchecked the pattern is not in use, so that is all. Otherwise an administrator is also told which
+     * recorded stages the pattern matches, since a stage name is build data of any job.
+     */
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]") // the names need Overall/Administer, checked below
+    public FormValidation doCheckProductionStagePattern(@QueryParameter String value,
+                                                        @QueryParameter boolean deploymentsFromProductionStage) {
+        FormValidation syntax = validateRegexField(value, DEFAULT_STAGE_PATTERN);
+        String repeats = syntax.kind == FormValidation.Kind.OK && value != null && !value.isEmpty()
+                ? GuardedPattern.repetitionProblem(value) : null;
+        if (repeats != null) {
+            return FormValidation.error(Character.toUpperCase(repeats.charAt(0)) + repeats.substring(1) + ", "
+                    + DEFAULT_STAGE_PATTERN + " would be used instead.");
+        }
+        if (!deploymentsFromProductionStage || syntax.kind != FormValidation.Kind.OK
+                || !Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            return syntax;
+        }
+        String pattern = value == null || value.isEmpty() ? DEFAULT_STAGE_PATTERN : value;
+        MetricsStore store = MetricsStore.getInstance();
+        MetricsStore.StageNameCheck check;
+        try {
+            check = StageNameCheckThread.check(store, pattern);
+        } catch (StoreUnavailableException e) {
+            return FormValidation.warning("The recorded stages cannot be read right now.");
+        }
+        if (check == null) {
+            return FormValidation.warning("A check of the pattern is still running, try again shortly.");
+        }
+        String notes = (check.complete ? "" : " Some recorded stage names are not checked yet.")
+                + (store.isStagePatternStuck(pattern) ? " " + STUCK : "");
+        if (check.names.isEmpty()) {
+            return FormValidation.warning("Matches no recorded stage yet." + notes);
+        }
+        return notes.isEmpty() ? FormValidation.ok(matchingStagesText(check.names))
+                : FormValidation.warning(matchingStagesText(check.names) + notes);
+    }
+
+    /** What the check adds when the background check found the pattern stuck on one name. */
+    static final String STUCK = "This pattern took more than 10 seconds on one stage name, so the figures stay pending."
+            + " Set a simpler one.";
+
+    /** "Matches the recorded stages A, B and C.", naming the first few and counting the rest. */
+    static String matchingStagesText(List<String> names) {
+        if (names.size() == 1) {
+            return "Matches the recorded stage " + names.get(0) + ".";
+        }
+        List<String> listed = names.subList(0, Math.min(STAGES_LISTED, names.size()));
+        int more = names.size() - listed.size();
+        return "Matches the recorded stages "
+                + (more > 0
+                        ? String.join(", ", listed) + " and " + more + " more"
+                        : String.join(", ", listed.subList(0, listed.size() - 1)) + " and " + listed.get(listed.size() - 1))
+                + ".";
     }
 
     /**
@@ -530,6 +615,69 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     public boolean isTrackAllBranches() { return trackAllBranches; }
     public void setTrackAllBranches(boolean v) { this.trackAllBranches = v; }
+
+    /** Checked, Production Stage Pattern decides what a deployment is. Unchecked, every successful build of a tracked job is one. */
+    public boolean isDeploymentsFromProductionStage() { return deploymentsFromProductionStage; }
+    public void setDeploymentsFromProductionStage(boolean v) {
+        this.deploymentsFromProductionStage = v;
+        useStagePattern();
+    }
+
+    /**
+     * Hands the pattern in use to the store, which checks the stage names against it in the
+     * background. Every change of the box or the pattern comes through here: the form, a script
+     * and Configuration as Code all call the setters.
+     */
+    private void useStagePattern() {
+        MetricsStore store = MetricsStore.existingInstance();
+        if (store != null) {
+            store.useStagePattern(stagePatternInUse(this));
+        }
+    }
+
+    /**
+     * Production Stage Pattern when only builds that ran a stage matching it are deployments, or
+     * null when every successful build of a tracked job is one, as it is by default and without
+     * settings. Every count of deployments asks this.
+     */
+    public static String stagePatternInUse(DoraGlobalConfiguration config) {
+        return config != null && config.deploymentsFromProductionStage ? config.productionStagePattern : null;
+    }
+
+    /** Always a valid regex. */
+    public String getProductionStagePattern() { return productionStagePattern; }
+
+    /**
+     * Empty means the default. A pattern that is not a valid regex, or that repeats more than
+     * {@link GuardedPattern#MAX_REPETITION} times, as Configuration as Code or a hand-edited file
+     * can hold, is replaced by the default with a warning, so the dashboard, the REST API and the
+     * MCP tools keep working and show the pattern in use.
+     */
+    public void setProductionStagePattern(String v) {
+        setPattern(v);
+        useStagePattern();
+    }
+
+    private void setPattern(String v) {
+        if (v == null || v.isEmpty()) {
+            this.productionStagePattern = DEFAULT_STAGE_PATTERN;
+            return;
+        }
+        try {
+            Pattern.compile(v);
+            String repeats = GuardedPattern.repetitionProblem(v);
+            if (repeats != null) {
+                LOGGER.warning("Production Stage Pattern " + v + " " + repeats + ", " + DEFAULT_STAGE_PATTERN + " is used instead.");
+                this.productionStagePattern = DEFAULT_STAGE_PATTERN;
+                return;
+            }
+            this.productionStagePattern = v;
+        } catch (PatternSyntaxException e) {
+            LOGGER.warning("Production Stage Pattern " + v + " is not a valid regular expression, "
+                    + DEFAULT_STAGE_PATTERN + " is used instead: " + e.getDescription());
+            this.productionStagePattern = DEFAULT_STAGE_PATTERN;
+        }
+    }
 
     public boolean isIgnoreDisabledPipelines() { return ignoreDisabledPipelines; }
     public void setIgnoreDisabledPipelines(boolean v) { this.ignoreDisabledPipelines = v; }

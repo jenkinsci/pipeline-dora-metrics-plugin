@@ -1,0 +1,12 @@
+<div>
+  Unchecked by default, so every successful build of a tracked job counts as a deployment, and an
+  aborted build does not count.
+  Check it when the same jobs also run CI or pull request builds. Then only builds that ran a stage
+  matching Production Stage Pattern count, and the builds of a job that never recorded a stage, such
+  as a freestyle job, when its job name matches, with the build's own result, so an aborted or not built
+  build of it is not a deployment. The deploy stages decide whether a build deployed
+  and whether that failed, so a build aborted after its deploy stages passed deployed successfully.
+  Deployment Frequency and Change Lead Time follow those deployments.
+  Both settings are read when the metrics are worked out, so a change recounts past periods too.
+  In Configuration as Code set it to true or false. A value that is not a boolean counts every build.
+</div>

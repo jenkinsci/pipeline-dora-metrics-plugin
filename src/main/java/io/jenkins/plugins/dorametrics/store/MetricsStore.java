@@ -16,7 +16,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -179,7 +181,9 @@ public class MetricsStore {
 
     public static synchronized MetricsStore getInstance() {
         if (instance == null) {
-            instance = new MetricsStore();
+            MetricsStore store = new MetricsStore();
+            instance = store;
+            store.useStagePattern(configuredStagePattern());
         }
         return instance;
     }
@@ -187,9 +191,43 @@ public class MetricsStore {
     /** Reset singleton. Used by tests to reinitialize with fresh Jenkins home. */
     public static synchronized void setInstance(MetricsStore store) {
         if (instance != null && instance != store) {
+            instance.classifier.stop(CLASSIFIER_STOP_MS);
             instance.close();
         }
         instance = store;
+        if (store != null) {
+            store.useStagePattern(configuredStagePattern());
+        }
+    }
+
+    /** Production Stage Pattern in use as the settings hold it, or null when unchecked or Jenkins is not running. */
+    private static String configuredStagePattern() {
+        if (Jenkins.getInstanceOrNull() == null) {
+            return null;
+        }
+        try {
+            return io.jenkins.plugins.dorametrics.DoraGlobalConfiguration.stagePatternInUse(
+                    io.jenkins.plugins.dorametrics.DoraGlobalConfiguration.get());
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Could not read Production Stage Pattern", e);
+            return null;
+        }
+    }
+
+    /** How long stopping waits for the stage name check. */
+    private static final long CLASSIFIER_STOP_MS = 5000;
+
+    /** Decides Production Stage Pattern on each stage name and job name, in the background. */
+    final StageNameClassifier classifier = new StageNameClassifier(this);
+
+    /**
+     * Takes Production Stage Pattern as the settings hold it now, or null while Count Deployments
+     * From a Production Stage is unchecked. The settings call this whenever either changes. The
+     * stage names are checked against it in the background, and until they are the figures
+     * leave the builds not checked yet out and count them.
+     */
+    public void useStagePattern(String pattern) {
+        classifier.use(pattern);
     }
 
     /** Closes the shared write connection when Jenkins stops; the next write opens it again. */
@@ -198,7 +236,11 @@ public class MetricsStore {
         synchronized (MetricsStore.class) {
             store = instance;
         }
-        if (store != null && !store.closeIfFree(2, TimeUnit.SECONDS)) {
+        if (store == null) {
+            return;
+        }
+        store.classifier.stop(CLASSIFIER_STOP_MS);
+        if (!store.closeIfFree(2, TimeUnit.SECONDS)) {
             LOGGER.warning("Pipeline DORA Metrics: a write is still running, leaving the database to close with Jenkins");
         }
     }
@@ -258,7 +300,7 @@ public class MetricsStore {
     }
 
     @FunctionalInterface
-    private interface Write<T> {
+    interface Write<T> {
         T run(Connection conn) throws SQLException;
     }
 
@@ -271,7 +313,7 @@ public class MetricsStore {
      * {@link #health()}: a connection that cannot open and a lock still held after the wait
      * count as failures too, since that write is lost. A lock the caller will try again is not.
      */
-    private <T> T write(Write<T> write, boolean busyRetried) throws SQLException {
+    <T> T write(Write<T> write, boolean busyRetried) throws SQLException {
         createSchemaIfMissing();
         T result;
         try {
@@ -314,7 +356,7 @@ public class MetricsStore {
     }
 
     @FunctionalInterface
-    private interface Read<T, X extends Exception> {
+    interface Read<T, X extends Exception> {
         T run(Connection conn) throws SQLException, X;
     }
 
@@ -325,7 +367,7 @@ public class MetricsStore {
      * {@link StoreUnavailableException}, so no caller can take it for a store with nothing in it.
      * What {@code read} throws itself, such as a sink that cannot write, passes through as it is.
      */
-    private <T, X extends Exception> T read(Read<T, X> read) throws X {
+    <T, X extends Exception> T read(Read<T, X> read) throws X {
         T result;
         try {
             Connection conn = getConnection();
@@ -448,6 +490,15 @@ public class MetricsStore {
         }
     }
 
+    /** How a connection opens a file that must be there already: read and write, never create. */
+    private static final java.util.Properties OPEN_EXISTING = openExisting();
+
+    private static java.util.Properties openExisting() {
+        org.sqlite.SQLiteConfig config = new org.sqlite.SQLiteConfig();
+        config.resetOpenMode(org.sqlite.SQLiteOpenMode.CREATE);
+        return config.toProperties();
+    }
+
     private Connection getConnection() throws SQLException {
         if (schemaReady && dbFile != null && !dbFile.exists()) {
             // SQLite would start an empty file here and delete the log the missing one left behind
@@ -461,7 +512,13 @@ public class MetricsStore {
                     + "running, and the write-ahead log of the old file is still next to it",
                     org.sqlite.SQLiteErrorCode.SQLITE_READONLY_DBMOVED);
         }
-        Connection conn = DriverManager.getConnection(dbUrl);
+        Runnable hook = beforeOpen;
+        if (hook != null) {
+            hook.run();
+        }
+        // once the schema is there, a file moved away after the check above fails to open rather than starting a new one
+        Connection conn = schemaReady && dbFile != null
+                ? DriverManager.getConnection(dbUrl, OPEN_EXISTING) : DriverManager.getConnection(dbUrl);
         try {
             try (Statement stmt = conn.createStatement()) {
                 // a trigger or view in the file cannot call REGEXP or any other function of ours
@@ -610,6 +667,64 @@ public class MetricsStore {
             // a build's earliest commit from the index alone, for leadTimes
             stmt.execute("CREATE INDEX IF NOT EXISTS idx_commits_build_time ON commits(build_id, timestamp)");
         }
+        createStageTables(conn);
+    }
+
+    /**
+     * The tables Production Stage Pattern's answers are kept in, added in this release. Older
+     * releases never read them and leave them as they are, and the classifier walks what such a
+     * release recorded meanwhile once it runs again. See {@link StageNameClassifier}.
+     */
+    static void createStageTables(Connection conn) throws SQLException {
+        try (Statement stmt = conn.createStatement()) {
+            // every stage name and job name decided, with the newest stage row of the name, for pruning
+            stmt.execute("CREATE TABLE IF NOT EXISTS stage_name_answers ("
+                    + "name TEXT PRIMARY KEY, matches INTEGER NOT NULL, last_id INTEGER NOT NULL) WITHOUT ROWID");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_stage_name_answers_last ON stage_name_answers(last_id)");
+            stmt.execute("CREATE TABLE IF NOT EXISTS job_name_answers ("
+                    + "name TEXT PRIMARY KEY, matches INTEGER NOT NULL) WITHOUT ROWID");
+            // the matching ones only, which the reads join
+            stmt.execute("CREATE TABLE IF NOT EXISTS stage_name_matches (name TEXT PRIMARY KEY) WITHOUT ROWID");
+            stmt.execute("CREATE TABLE IF NOT EXISTS job_name_matches (name TEXT PRIMARY KEY) WITHOUT ROWID");
+            // every job that recorded a stage, whatever the pattern, kept through retention
+            stmt.execute("CREATE TABLE IF NOT EXISTS staged_jobs (name TEXT PRIMARY KEY) WITHOUT ROWID");
+            stmt.execute("CREATE TABLE IF NOT EXISTS stage_pattern_state ("
+                    + "id INTEGER PRIMARY KEY CHECK (id = 1),"
+                    // the rules version and the pattern the answers are for
+                    + "pattern_key TEXT NOT NULL,"
+                    // raised by every reset
+                    + "generation INTEGER NOT NULL,"
+                    // random, written once, so a run notices a file replaced under it
+                    + "file_id TEXT NOT NULL,"
+                    // every stage row up to this id has an answer for its name
+                    + "stages_upto INTEGER NOT NULL,"
+                    // every build row up to this id has an answer for its job name
+                    + "builds_upto INTEGER NOT NULL)");
+        }
+    }
+
+    /** Whether {@code e} says a table is missing, as in a file an older release wrote. */
+    static boolean noSuchTable(SQLException e) {
+        return e.getMessage() != null && e.getMessage().contains("no such table");
+    }
+
+    /** Runs {@code sql} on staged_jobs with {@code args} bound in order. */
+    private static void updateStaged(Connection conn, String sql, Object... args) throws SQLException {
+        for (int attempt = 0; ; attempt++) {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (int i = 0; i < args.length; i++) {
+                    ps.setObject(i + 1, args[i]);
+                }
+                ps.executeUpdate();
+                return;
+            } catch (SQLException e) {
+                // a file an older release wrote, put in place while Jenkins runs, has no such table yet
+                if (attempt > 0 || !noSuchTable(e)) {
+                    throw e;
+                }
+                createStageTables(conn);
+            }
+        }
     }
 
     // === Write operations ===
@@ -684,7 +799,7 @@ public class MetricsStore {
                 + "RETURNING id";
 
         try {
-            return write(conn -> {
+            long id = write(conn -> {
                 conn.setAutoCommit(false);
                 long buildId;
 
@@ -728,6 +843,7 @@ public class MetricsStore {
                         }
                         ps.executeBatch();
                     }
+                    updateStaged(conn, "INSERT OR IGNORE INTO staged_jobs (name) VALUES (?)", jobName);
                 }
                 if (commits != null && !commits.isEmpty()) {
                     try (PreparedStatement ps = conn.prepareStatement(
@@ -745,6 +861,8 @@ public class MetricsStore {
                 conn.commit();
                 return buildId;
             });
+            classifier.submit();
+            return id;
         } catch (SQLException e) {
             if (countIfLost && StoreHealth.isOutage(e)) {
                 health.buildNotRecorded();
@@ -797,14 +915,19 @@ public class MetricsStore {
         String sql = "INSERT INTO stages (build_id, stage_name, duration_ms, result) VALUES (?, ?, ?, ?)";
         try {
             write(conn -> {
+                conn.setAutoCommit(false);
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setLong(1, buildId);
                     ps.setString(2, stageName);
                     ps.setLong(3, durationMs);
                     ps.setString(4, result);
-                    return ps.executeUpdate();
+                    ps.executeUpdate();
                 }
+                updateStaged(conn, "INSERT OR IGNORE INTO staged_jobs (name) SELECT job_name FROM builds WHERE id = ?", buildId);
+                conn.commit();
+                return null;
             });
+            classifier.submit();
         } catch (SQLException e) {
             logFailedWrite("Failed to insert stage: " + stageName, e);
         }
@@ -1254,17 +1377,326 @@ public class MetricsStore {
     }
 
     /**
-     * Builds that ran as a deployment, successfully or not: SUCCESS, UNSTABLE or FAILURE.
-     * An aborted build, one that was never built, or one with no result deployed nothing.
+     * Builds that finished: SUCCESS, UNSTABLE or FAILURE. Counting every successful build, these
+     * are the deployments, passed or not. An aborted build, one that was never built, or one with
+     * no result deployed nothing.
      */
-    public long countDeployments(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
-                                 String branchPattern) {
-        return countDeployments(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
+    public long countFinishedBuilds(long fromMs, long toMs, String jobPattern, Set<String> excludedJobs,
+                                    String branchPattern) {
+        return countFinishedBuilds(fromMs, toMs, jobPattern, JobScope.excluding(excludedJobs), branchPattern);
     }
 
     /** As above, over the jobs in scope. */
-    public long countDeployments(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
+    public long countFinishedBuilds(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
         return executeCount(fromMs, toMs, jobPattern, finished("result"), scope, branchPattern);
+    }
+
+    // === Production deployments, with Count Deployments From a Production Stage checked ===
+
+    /** Where {@link #countStageDeployments} puts the successful deployments. */
+    public static final int SUCCESSFUL_DEPLOYMENTS = 0;
+    /** Where it puts the deployments that passed, were unstable or failed. */
+    public static final int DEPLOYMENTS = 1;
+    /** Where it puts the builds not checked against the pattern yet, always last. */
+    public static final int PENDING_BUILDS = 2;
+
+    /**
+     * Counts the production deployments of a period: {@link #SUCCESSFUL_DEPLOYMENTS}, the ones that
+     * passed, were unstable or failed, and the builds not checked against the pattern yet. A
+     * deployment is a build that ran a stage matching {@code stagePattern}, or a build of a job
+     * that never recorded a stage whose job name matches it, as {@link #deployedResult} works out.
+     * A build the background check has not reached is in none of the first two. The job pattern,
+     * the branch pattern and the scope apply first.
+     */
+    public long[] countStageDeployments(long fromMs, long toMs, String jobPattern, JobScope scope,
+                                        String branchPattern, String stagePattern) {
+        boolean filtered = jobPattern != null && !".*".equals(jobPattern);
+        return read(conn -> {
+            StageMarks marks = stageMarks(conn, stagePattern);
+            try (PreparedStatement ps = conn.prepareStatement(
+                    countStageDeploymentsSql(filtered, scope, branchPattern, marks))) {
+                int index = marks.bind(ps, 1);
+                ps.setLong(index++, fromMs);
+                ps.setLong(index++, toMs);
+                if (filtered) {
+                    ps.setString(index++, jobPattern);
+                }
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                scope.bind(ps, index);
+                try (ResultSet rs = ps.executeQuery()) {
+                    long[] counts = new long[PENDING_BUILDS + 1];
+                    if (rs.next()) {
+                        for (int i = 0; i < counts.length; i++) {
+                            counts[i] = rs.getLong(i + 1);
+                        }
+                    }
+                    return counts;
+                }
+            } catch (SQLException e) {
+                if (!patternFailed(e)) {
+                    throw e;
+                }
+                LOGGER.log(Level.FINE, "Deployment count failed", e);
+                return new long[PENDING_BUILDS + 1];
+            }
+        });
+    }
+
+    /**
+     * The query of {@link #countStageDeployments}, read through idx_builds_timestamp and
+     * idx_stages_build. LIMIT -1 keeps SQLite from copying the result into each SUM, which would
+     * work it out once for each.
+     */
+    static String countStageDeploymentsSql(boolean filtered, JobScope scope, String branchPattern, StageMarks marks) {
+        return "SELECT SUM(d = 'SUCCESS'), SUM(d IN ('SUCCESS', 'UNSTABLE', 'FAILURE')), SUM(d = 'PENDING') FROM (SELECT "
+                + deployedResult("b", marks) + " AS d FROM builds b WHERE b.timestamp BETWEEN ? AND ?"
+                + (filtered ? " AND b.job_name REGEXP ?" : "")
+                + branchCondition("b.branch", branchPattern)
+                + scope.condition("b.job_name") + " LIMIT -1)";
+    }
+
+    /**
+     * The production deployments of a period that passed, were unstable or failed, each as its
+     * build with the deployment's result in place of the build's, and the builds not checked
+     * against the pattern yet, as PENDING, in the order they started. Of the job of exactly this
+     * name when {@code jobName} is set, and of the jobs in scope.
+     */
+    public List<BuildRecord> stageDeployments(String jobName, long fromMs, long toMs, JobScope scope,
+                                              String stagePattern) {
+        return read(conn -> {
+            StageMarks marks = stageMarks(conn, stagePattern);
+            List<BuildRecord> records = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(stageDeploymentsSql(jobName != null, scope, marks))) {
+                int index = marks.bind(ps, 1);
+                if (jobName != null) {
+                    ps.setString(index++, jobName);
+                }
+                ps.setLong(index++, fromMs);
+                ps.setLong(index++, toMs);
+                scope.bind(ps, index);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        records.add(BuildRecord.fromResultSet(rs));
+                    }
+                }
+            }
+            return records;
+        });
+    }
+
+    /** The query of {@link #stageDeployments}. LIMIT -1 keeps the outer filter from being worked into the inner one. */
+    static String stageDeploymentsSql(boolean byName, JobScope scope, StageMarks marks) {
+        return "SELECT * FROM (SELECT b.id, b.job_name, b.build_number, b.timestamp, b.duration_ms, "
+                + deployedResult("b", marks) + " AS result, b.trigger_type, b.branch FROM builds b WHERE "
+                + (byName ? "b.job_name = ? AND " : "") + "b.timestamp BETWEEN ? AND ?"
+                + scope.condition("b.job_name") + " LIMIT -1)"
+                + " WHERE result IN ('SUCCESS', 'UNSTABLE', 'FAILURE', 'PENDING') ORDER BY timestamp";
+    }
+
+    /** The result {@link #deployedResult} gives a build the background check has not reached. */
+    public static final String PENDING = "PENDING";
+
+    /**
+     * How far the answers for one read's pattern go, read in the read's own transaction, so the
+     * marks and the rows the statements read come from one snapshot.
+     */
+    static final class StageMarks {
+        /** The answers are for another pattern, or there are none, so every build is pending. */
+        final boolean behind;
+        /** Every stage row up to this id has an answer for its name. */
+        final long stagesUpTo;
+
+        StageMarks(boolean behind, long stagesUpTo) {
+            this.behind = behind;
+            this.stagesUpTo = stagesUpTo;
+        }
+
+        /** Binds what {@link #deployedResult} asks for from {@code index}. */
+        int bind(PreparedStatement ps, int index) throws SQLException {
+            if (!behind) {
+                ps.setLong(index++, stagesUpTo);
+            }
+            return index;
+        }
+    }
+
+    /**
+     * Starts the read transaction of a stage mode read and reads where the answers for
+     * {@code stagePattern} stand. When they are for another pattern, or rows are past their
+     * marks, the background check is started, which it already is in most cases.
+     */
+    private StageMarks stageMarks(Connection conn, String stagePattern) throws SQLException {
+        Runnable hook = beforeStageRead;
+        if (hook != null) {
+            hook.run();
+        }
+        conn.setAutoCommit(false);
+        StageNameClassifier.State state = StageNameClassifier.state(conn);
+        if (state == null || !StageNameClassifier.key(stagePattern).equals(state.key)) {
+            classifier.submit();
+            return new StageMarks(true, 0);
+        }
+        try (PreparedStatement ps = conn.prepareStatement("SELECT EXISTS (SELECT 1 FROM stages WHERE id > ?)"
+                + " OR EXISTS (SELECT 1 FROM builds WHERE id > ?)")) {
+            ps.setLong(1, state.stagesUpTo);
+            ps.setLong(2, state.buildsUpTo);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getBoolean(1)) {
+                    classifier.submit();
+                }
+            }
+        }
+        return new StageMarks(false, state.stagesUpTo);
+    }
+
+    /**
+     * The result of the production deployment build {@code alias} ran, or null when it ran none,
+     * or PENDING when the background check has not reached it. The stages of the build that
+     * match the pattern decide, each stage name on its own. An attempt that was aborted or not
+     * built does not count, so a name with no other attempt drops out, and with no name left the
+     * build ran none. When a name never passed or was unstable on any attempt, the deployment
+     * failed, so a region that failed fails it even when another passed, while a deploy stage
+     * that passed on a retry has passed. When each name passed or was unstable, the deployment
+     * has the build's own result, and an aborted or not built build deployed successfully, since
+     * production got the change and nothing failed. A build of a job that never recorded a stage,
+     * as a freestyle job, ran one when its job name matches the pattern, with the build's own
+     * result. A build with stages that match nothing ran none, whatever its job is called, and so
+     * did a Pipeline build that failed before its first stage. Each build's matching stages are
+     * read once through idx_stages_build, and a failed one is checked against the other attempts
+     * of its name. A job name over the cap never matches, and its answer is not looked for.
+     */
+    static String deployedResult(String alias, StageMarks marks) {
+        if (marks.behind) {
+            return "'" + PENDING + "'";
+        }
+        return "(CASE WHEN " + alias + ".id IN (SELECT build_id FROM stages WHERE id > ?) THEN '" + PENDING + "' ELSE"
+                + " (CASE (SELECT MAX(CASE WHEN stg.result IN ('SUCCESS', 'UNSTABLE') THEN 1"
+                + " WHEN stg.result = 'FAILURE' AND NOT EXISTS (SELECT 1 FROM stages stg_ok WHERE stg_ok.build_id = "
+                + alias + ".id AND stg_ok.stage_name = stg.stage_name AND stg_ok.result IN ('SUCCESS', 'UNSTABLE'))"
+                + " THEN 2 ELSE 0 END) FROM stages stg WHERE stg.build_id = " + alias + ".id AND"
+                + " stg.stage_name IN (SELECT name FROM stage_name_matches))"
+                + " WHEN 2 THEN 'FAILURE'"
+                + " WHEN 1 THEN CASE WHEN " + alias + ".result IN ('ABORTED', 'NOT_BUILT') THEN 'SUCCESS' ELSE "
+                + alias + ".result END"
+                + " WHEN 0 THEN NULL"
+                + " ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM stages stg_any WHERE stg_any.build_id = " + alias + ".id) THEN"
+                + " CASE WHEN " + alias + ".job_name IN (SELECT name FROM staged_jobs) THEN NULL"
+                + " WHEN " + alias + ".job_name IN (SELECT name FROM job_name_matches) THEN " + alias + ".result"
+                + " WHEN length(CAST(" + alias + ".job_name AS BLOB)) > " + GuardedPattern.MAX_NAME_BYTES
+                + " OR length(" + alias + ".job_name) > " + GuardedPattern.MAX_NAME_LENGTH + " THEN NULL"
+                + " WHEN NOT EXISTS (SELECT 1 FROM job_name_answers jna WHERE jna.name = " + alias + ".job_name)"
+                + " THEN '" + PENDING + "' END END END) END)";
+    }
+
+    /**
+     * Keeps the successful builds, through idx_builds_result left aside by the unary plus. With
+     * {@code marks} set an aborted or not built build may have deployed successfully, so the
+     * builds that ended in neither failure nor unstable are kept for {@link #deployedSuccessfully}.
+     */
+    private static String succeeded(String column, StageMarks marks) {
+        return marks == null ? " AND +" + column + " = 'SUCCESS'" : " AND +" + column + " IN ('SUCCESS', 'ABORTED', 'NOT_BUILT')";
+    }
+
+    /** Keeps the builds whose production deployment passed, or nothing more when {@code marks} is null. */
+    private static String deployedSuccessfully(String alias, StageMarks marks) {
+        return marks == null ? "" : " AND " + deployedResult(alias, marks) + " = 'SUCCESS'";
+    }
+
+    /** Binds what {@link #deployedSuccessfully} asks for, and nothing when {@code marks} is null. */
+    private static int bind(StageMarks marks, PreparedStatement ps, int index) throws SQLException {
+        return marks == null ? index : marks.bind(ps, index);
+    }
+
+    /** Runs as each stage mode read starts, for tests. */
+    volatile Runnable beforeStageRead;
+
+    /** Runs as the background check starts testing each name, on its thread, for tests. */
+    volatile Runnable beforeNameTest;
+
+    /** Runs before the background check commits a batch of answers, on its thread, for tests. */
+    volatile Runnable beforeAnswersCommit;
+
+    /** Runs as a connection is about to open the file, after the checks on it, for tests. */
+    volatile Runnable beforeOpen;
+
+    /** Runs as the background check hands its thread a run, after it took the thread, for tests. */
+    volatile Runnable beforeSubmit;
+
+    /** Waits for the background check to catch up with the pattern in use, for tests. */
+    boolean classifyNow(long timeoutMs) throws Exception {
+        return classifier.runNow(timeoutMs);
+    }
+
+    /** Whether the background check found {@code pattern} taking more than ten seconds on one name. */
+    public boolean isStagePatternStuck(String pattern) {
+        return pattern != null && pattern.equals(classifier.stuckPattern());
+    }
+
+    /** The most recent stage rows the check of a pattern reads. */
+    static final int CHECK_ROWS = 50_000;
+    /** The most distinct names among them it tests. */
+    static final int CHECK_NAMES = 2_000;
+    /** How many characters its tests may read in all. */
+    static final long CHECK_READS = 20_000_000;
+
+    /** What the check of Production Stage Pattern found among the recorded stages. */
+    public static final class StageNameCheck {
+        /** The names it matched, in order. */
+        public final List<String> names;
+        /** Whether every name it read was tested, rather than some left when the reads ran out. */
+        public final boolean complete;
+
+        StageNameCheck(List<String> names, boolean complete) {
+            this.names = names;
+            this.complete = complete;
+        }
+    }
+
+    /**
+     * The stage names {@code regex} matches among the distinct names of the newest
+     * {@link #CHECK_ROWS} stage rows, at most {@link #CHECK_NAMES} of them, for the check of
+     * Production Stage Pattern. A stage name is build data of a job the user may not read, so
+     * only an administrator is shown them. Each name is tested within the per-name budget, and
+     * all of them within {@link #CHECK_READS}. It writes nothing and does not use the answers of
+     * the background check.
+     *
+     * @throws StoreUnavailableException when the database cannot be read
+     */
+    public StageNameCheck checkStageNames(String regex) {
+        GuardedPattern pattern = new GuardedPattern(regex);
+        List<String> recorded = read(conn -> {
+            List<String> names = new ArrayList<>();
+            // a name over the byte cap never matches, so it is not read
+            try (PreparedStatement ps = conn.prepareStatement("SELECT DISTINCT stage_name FROM"
+                    + " (SELECT stage_name FROM stages ORDER BY id DESC LIMIT ?)"
+                    + " WHERE length(CAST(stage_name AS BLOB)) <= " + GuardedPattern.MAX_NAME_BYTES + " LIMIT ?")) {
+                ps.setInt(1, CHECK_ROWS);
+                ps.setInt(2, CHECK_NAMES);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        names.add(rs.getString(1));
+                    }
+                }
+            }
+            return names;
+        });
+        List<String> matching = new ArrayList<>();
+        long[] spent = new long[1];
+        boolean complete = true;
+        for (String name : recorded) {
+            GuardedPattern.Answer answer = pattern.test(name, CHECK_READS - spent[0], spent);
+            if (answer == GuardedPattern.Answer.NOT_TESTED) {
+                complete = false;
+                break;
+            }
+            if (answer == GuardedPattern.Answer.MATCH) {
+                matching.add(name);
+            }
+        }
+        Collections.sort(matching);
+        return new StageNameCheck(matching, complete);
     }
 
     public long countFailedBuilds(long fromMs, long toMs, String jobPattern) {
@@ -1324,7 +1756,19 @@ public class MetricsStore {
 
     /** As above, over the jobs in scope. */
     public List<long[]> leadTimes(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern) {
-        return leadTimes(null, fromMs, toMs, jobPattern, scope, branchPattern);
+        return leadTimes(null, fromMs, toMs, jobPattern, scope, branchPattern, null).rows();
+    }
+
+    /**
+     * As above, with only production deployments as {@link #countStageDeployments} finds them
+     * ending a lead time, or every successful build when {@code stagePattern} is null. A build
+     * that deployed nothing passes its commits on to the next deployment, as a failed one does.
+     * A build not checked against the pattern yet may have deployed, so the deployment after it
+     * adds no lead time, and the result counts such builds before the period by job.
+     */
+    public LeadTimes leadTimes(long fromMs, long toMs, String jobPattern, JobScope scope, String branchPattern,
+                               String stagePattern) {
+        return leadTimes(null, fromMs, toMs, jobPattern, scope, branchPattern, stagePattern);
     }
 
     /**
@@ -1333,15 +1777,22 @@ public class MetricsStore {
      */
     public List<long[]> leadTimesOfJob(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
                                        String branchPattern) {
-        return leadTimes(jobName, fromMs, toMs, jobPattern, scope, branchPattern);
+        return leadTimes(jobName, fromMs, toMs, jobPattern, scope, branchPattern, null).rows();
     }
 
-    private List<long[]> leadTimes(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
-                                   String branchPattern) {
+    /** As above, with only production deployments ending a lead time when {@code stagePattern} is set. */
+    public LeadTimes leadTimesOfJob(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
+                                    String branchPattern, String stagePattern) {
+        return leadTimes(jobName, fromMs, toMs, jobPattern, scope, branchPattern, stagePattern);
+    }
+
+    private LeadTimes leadTimes(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
+                                String branchPattern, String stagePattern) {
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
-        String sql = leadTimesSql(jobName != null, filtered, scope, branchPattern);
         return read(conn -> {
-            List<long[]> rows = new ArrayList<>();
+            StageMarks match = stagePattern == null ? null : stageMarks(conn, stagePattern);
+            String sql = leadTimesSql(jobName != null, filtered, scope, branchPattern, match);
+            LeadTimes rows = new LeadTimes();
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 int index = 1;
                 if (jobName != null) {
@@ -1356,16 +1807,19 @@ public class MetricsStore {
                     ps.setString(index++, jobPattern);
                 }
                 index = scope.bind(ps, index);
+                index = bind(match, ps, index);
                 ps.setLong(index++, fromMs);
                 if (branchPattern != null) {
                     ps.setString(index++, branchPattern);
                 }
+                index = bind(match, ps, index);
+                index = bind(match, ps, index);
                 ps.setLong(index++, toMs);
                 if (branchPattern != null) {
                     ps.setString(index, branchPattern);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
-                    foldLeadTimes(rs, fromMs, toMs, rows);
+                    foldLeadTimes(rs, fromMs, toMs, rows.rows, rows.pendingBefore);
                 }
             } catch (SQLException e) {
                 if (!patternFailed(e)) {
@@ -1386,17 +1840,31 @@ public class MetricsStore {
      * rather than the size of the store. The unary plus keeps SQLite off idx_builds_result.
      */
     static String leadTimesSql(boolean byName, boolean filtered, JobScope scope, String branchPattern) {
+        return leadTimesSql(byName, filtered, scope, branchPattern, null);
+    }
+
+    /**
+     * As above. With {@code match} set, a success is a build whose production deployment passed,
+     * and the fourth column says SUCCESS only for such a build, so the others pass their commits
+     * on, and PENDING for a build not checked against the pattern yet.
+     */
+    static String leadTimesSql(boolean byName, boolean filtered, JobScope scope, String branchPattern,
+                               StageMarks match) {
         return "WITH jobs AS (SELECT DISTINCT job_name FROM builds WHERE "
                 + (byName ? "job_name = ? AND " : "")
-                + "timestamp BETWEEN ? AND ? AND +result = 'SUCCESS'"
+                + "timestamp BETWEEN ? AND ?" + succeeded("result", match)
                 + branchCondition("branch", branchPattern)
                 + (filtered ? " AND job_name REGEXP ?" : "")
-                + scope.condition("job_name") + "),"
+                + scope.condition("job_name")
+                + deployedSuccessfully("builds", match) + "),"
                 + " starts AS (SELECT j.job_name, COALESCE((SELECT s.timestamp FROM builds s"
-                + " WHERE s.job_name = j.job_name AND s.timestamp < ? AND +s.result = 'SUCCESS'"
+                + " WHERE s.job_name = j.job_name AND s.timestamp < ?" + succeeded("s.result", match)
                 + branchCondition("s.branch", branchPattern)
+                + deployedSuccessfully("s", match)
                 + " ORDER BY s.timestamp DESC LIMIT 1), " + Long.MIN_VALUE + ") AS since FROM jobs j)"
-                + " SELECT b.job_name, b.timestamp, b.duration_ms, b.result,"
+                + " SELECT b.job_name, b.timestamp, b.duration_ms, "
+                + (match == null ? "b.result" : deployedResult("b", match))
+                + ","
                 + " (SELECT MIN(c.timestamp) FROM commits c WHERE c.build_id = b.id AND c.timestamp > 0)"
                 + " FROM starts st INNER JOIN builds b ON b.job_name = st.job_name"
                 + " AND b.timestamp >= st.since AND b.timestamp <= ?"
@@ -1407,17 +1875,22 @@ public class MetricsStore {
     /**
      * Walks each job's builds in order, keeping the earliest commit since its last success, and
      * adds a lead time for every success in the window that has one. A success ends the
-     * deployment, so the builds after it start the next.
+     * deployment, so the builds after it start the next. A build not checked against Production
+     * Stage Pattern yet may have been a deployment, so the success after it adds none, and those
+     * before the window are counted by job in {@code pendingBefore}.
      */
-    private static void foldLeadTimes(ResultSet rs, long fromMs, long toMs, List<long[]> rows) throws SQLException {
+    private static void foldLeadTimes(ResultSet rs, long fromMs, long toMs, List<long[]> rows,
+                                      Map<String, Integer> pendingBefore) throws SQLException {
         String job = null;
         long earliestCommit = 0;
         boolean anyCommit = false;
+        boolean unsure = false;
         while (rs.next()) {
             String name = rs.getString(1);
             if (!name.equals(job)) {
                 job = name;
                 anyCommit = false;
+                unsure = false;
             }
             long start = rs.getLong(2);
             long commit = rs.getLong(5);
@@ -1425,12 +1898,39 @@ public class MetricsStore {
                 earliestCommit = commit;
                 anyCommit = true;
             }
-            if ("SUCCESS".equals(rs.getString(4))) {
-                if (anyCommit && start >= fromMs && start <= toMs) {
+            String result = rs.getString(4);
+            if (PENDING.equals(result)) {
+                unsure = true;
+                if (start < fromMs) {
+                    pendingBefore.merge(name, 1, Integer::sum);
+                }
+            } else if ("SUCCESS".equals(result)) {
+                if (anyCommit && !unsure && start >= fromMs && start <= toMs) {
                     rows.add(new long[] {start, start + rs.getLong(3) - earliestCommit});
                 }
                 anyCommit = false;
+                unsure = false;
             }
+        }
+    }
+
+    /**
+     * Lead times as {@code [start of the deployment, lead time]}, and by job the builds before the
+     * period that were not checked against Production Stage Pattern yet and that a lead time in
+     * the period could have started from.
+     */
+    public static final class LeadTimes {
+        private final List<long[]> rows = new ArrayList<>();
+        private final HashMap<String, Integer> pendingBefore = new HashMap<>();
+
+        /** The lead times, in the order the deployments ran. */
+        public List<long[]> rows() {
+            return Collections.unmodifiableList(rows);
+        }
+
+        /** By job, the builds before the period not checked yet. */
+        public Map<String, Integer> pendingBefore() {
+            return Collections.unmodifiableMap(pendingBefore);
         }
     }
 
@@ -1438,7 +1938,7 @@ public class MetricsStore {
         return getJobStats(fromMs, toMs, limit, orderBy, Collections.emptySet());
     }
 
-    /** Over the builds that finished with a result, as {@link #countDeployments} counts them. */
+    /** Over the builds that finished with a result, as {@link #countFinishedBuilds} counts them. */
     public List<JobStats> getJobStats(long fromMs, long toMs, int limit, String orderBy, Set<String> excludedJobs) {
         return getJobStats(fromMs, toMs, limit, orderBy, JobScope.excluding(excludedJobs));
     }
@@ -1606,6 +2106,7 @@ public class MetricsStore {
      */
     public boolean renameJob(String oldName, String newName) {
         long now = System.currentTimeMillis();
+        boolean[] changed = new boolean[1];
         try {
             int moved = writeRetryingWhenBusy(conn -> {
                 conn.setAutoCommit(false);
@@ -1615,11 +2116,16 @@ public class MetricsStore {
                              "UPDATE builds SET job_name = ? WHERE job_name = ?")) {
                     detach.setString(1, DELETED_MARKER + now);
                     detach.setString(2, newName);
-                    detach.executeUpdate();
+                    int detached = detach.executeUpdate();
                     rename.setString(1, newName);
                     rename.setString(2, oldName);
                     int updated = rename.executeUpdate();
+                    // a job that recorded a stage keeps that under its new name
+                    updateStaged(conn, "UPDATE OR REPLACE staged_jobs SET name = name || ? WHERE name = ?",
+                            DELETED_MARKER + now, newName);
+                    updateStaged(conn, "UPDATE OR REPLACE staged_jobs SET name = ? WHERE name = ?", newName, oldName);
                     conn.commit();
+                    changed[0] = detached + updated > 0;
                     return updated;
                 } catch (SQLException e) {
                     conn.rollback();
@@ -1627,6 +2133,10 @@ public class MetricsStore {
                 }
             });
             LOGGER.fine("Renamed " + moved + " build records from " + oldName + " to " + newName);
+            if (changed[0]) {
+                // the new names have no answer for Production Stage Pattern yet
+                classifier.jobsRenamed();
+            }
             return true;
         } catch (SQLException e) {
             logFailedWrite("Failed to rename job: " + oldName + " -> " + newName, e);
@@ -1649,19 +2159,28 @@ public class MetricsStore {
     public void detachDeletedJob(String fullName, long deletedAtMs) {
         // the names below it sort from fullName/ up to fullName0, '0' being the character after '/',
         // so an index on job_name reads them as a range
-        String sql = "UPDATE builds SET job_name = job_name || ? "
-                + "WHERE job_name = ? OR (job_name >= ? AND job_name < ?)";
+        String where = " WHERE %1$s = ? OR (%1$s >= ? AND %1$s < ?)";
         try {
             int updated = writeRetryingWhenBusy(conn -> {
-                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                conn.setAutoCommit(false);
+                int detached;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE builds SET job_name = job_name || ?" + String.format(where, "job_name"))) {
                     ps.setString(1, DELETED_MARKER + deletedAtMs);
                     ps.setString(2, fullName);
                     ps.setString(3, fullName + "/");
                     ps.setString(4, fullName + "0");
-                    return ps.executeUpdate();
+                    detached = ps.executeUpdate();
                 }
+                updateStaged(conn, "UPDATE OR REPLACE staged_jobs SET name = name || ?" + String.format(where, "name"),
+                        DELETED_MARKER + deletedAtMs, fullName, fullName + "/", fullName + "0");
+                conn.commit();
+                return detached;
             });
             LOGGER.fine("Detached " + updated + " build records of deleted job " + fullName);
+            if (updated > 0) {
+                classifier.jobsRenamed();
+            }
         } catch (SQLException e) {
             logFailedWrite("Failed to detach records of deleted job: " + fullName, e);
         }
@@ -1693,7 +2212,7 @@ public class MetricsStore {
         }
     }
 
-    private static boolean isBusy(SQLException e) {
+    static boolean isBusy(SQLException e) {
         return e instanceof org.sqlite.SQLiteException
                 && (((org.sqlite.SQLiteException) e).getResultCode().code & 0xFF)
                         == org.sqlite.SQLiteErrorCode.SQLITE_BUSY.code;
@@ -1707,6 +2226,8 @@ public class MetricsStore {
                 deleteOlderThan(conn, retainAfterTimestamp);
                 return null;
             });
+            // the answers of names only the deleted rows had can go
+            classifier.rowsDeleted();
             LOGGER.info("Pipeline DORA Metrics: old data cleaned up");
         } catch (SQLException e) {
             logFailedWrite("Failed to cleanup old metrics", e);

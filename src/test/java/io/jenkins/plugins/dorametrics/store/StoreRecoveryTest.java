@@ -218,6 +218,71 @@ class StoreRecoveryTest {
     }
 
     @Test
+    void aDatabaseMovedAwayAsAReadOpensItStartsNoFileAndLosesNothing() throws Exception {
+        MetricsStore store = production();
+        for (int n = 1; n <= 3; n++) {
+            assertTrue(store.insertBuild("app", n, n * 1000L, 10, "SUCCESS", "SCM", "main") > 0);
+        }
+        Path db = tmp.resolve("metrics.db");
+        Path moved = tmp.resolve("metrics.db.moved");
+        java.util.concurrent.atomic.AtomicBoolean once = new java.util.concurrent.atomic.AtomicBoolean(true);
+        // moved after the read found the file there and before it opens it
+        store.beforeOpen = () -> {
+            if (once.compareAndSet(true, false)) {
+                try {
+                    Files.move(db, moved);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+        };
+        StoreUnavailableException failed = null;
+        try {
+            store.getBuilds("app", 0, Long.MAX_VALUE);
+        } catch (StoreUnavailableException e) {
+            failed = e;
+        } finally {
+            store.beforeOpen = null;
+        }
+        assertFalse(once.get(), "the file was moved as the read opened it");
+        assertFalse(Files.exists(db), "the read starts no file at the path");
+        assertNotNull(failed, "and says the metrics cannot be read, never no builds");
+        assertTrue(Files.size(tmp.resolve("metrics.db-wal")) > 0, "the file's log is left alone");
+
+        Files.move(moved, db);
+        assertTrue(store.insertBuild("app", 4, 4000, 10, "SUCCESS", "SCM", "main") > 0);
+        assertEquals(4, store.getBuilds("app", 0, Long.MAX_VALUE).size(), "no build was lost");
+    }
+
+    @Test
+    void aDatabaseWithBuildsInItsLogIsReadAndWrittenOnceTheSchemaIsThere() throws Exception {
+        MetricsStore store = production();
+        assertTrue(store.insertBuild("app", 1, 1000, 10, "SUCCESS", "SCM", "main") > 0);
+        // a connection of its own keeps the log as it is while the store lets go of the file
+        try (Connection held = DriverManager.getConnection(url(tmp)); Statement s = held.createStatement();
+             ResultSet rs = s.executeQuery("SELECT COUNT(*) FROM builds")) {
+            assertTrue(rs.next());
+            store.close();
+            assertTrue(Files.size(tmp.resolve("metrics.db-wal")) > 0, "the build is in the log, not yet in the file");
+
+            assertEquals(1, store.getBuilds("app", 0, Long.MAX_VALUE).size(), "a read opens the file with its log");
+            assertTrue(store.insertBuild("app", 2, 2000, 10, "SUCCESS", "SCM", "main") > 0, "and so does a new write connection");
+            assertTrue(store.writeConnectionOpen());
+            assertEquals(2, store.getBuilds("app", 0, Long.MAX_VALUE).size());
+        }
+    }
+
+    @Test
+    void aFirstStartOnAnEmptyJenkinsHomeCreatesTheDatabase() throws Exception {
+        assertFalse(Files.exists(tmp.resolve("metrics.db")));
+        MetricsStore store = production();
+        assertTrue(store.insertBuild("app", 1, 1000, 10, "SUCCESS", "SCM", "main") > 0);
+        assertTrue(Files.size(tmp.resolve("metrics.db")) > 0, "the file is made at the first start");
+        assertEquals(1, store.getBuilds("app", 0, Long.MAX_VALUE).size());
+        assertEquals(1, count(tmp, "SELECT COUNT(*) FROM builds"));
+    }
+
+    @Test
     void aDatabaseReplacedByAnotherFileIsAFailure() throws Exception {
         MetricsStore store = production();
         assertTrue(store.insertBuild("app", 1, 1000, 10, "SUCCESS", "SCM", "main") > 0);

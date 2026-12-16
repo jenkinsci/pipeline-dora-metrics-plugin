@@ -145,7 +145,7 @@ public class DoraApiAction implements RootAction {
         long fromMs = period.fromMs;
         String pattern = getPattern();
 
-        DoraCalculator calc = new DoraCalculator();
+        DoraCalculator calc = RequestFigures.get().calculator("", DoraCalculator::new);
         JSONObject json = new JSONObject();
         json.put("period_days", days);
         json.put("time_zone", period.zone.getId());
@@ -155,7 +155,21 @@ public class DoraApiAction implements RootAction {
         json.put("change_failure_rate", metricToJson(calc.changeFailureRate(fromMs, toMs, pattern)));
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         json.put("retention_days", config != null ? config.getRetentionDays() : 365);
+        json.put("deployments_from", calc.deploymentsFrom());
+        putPending(json, calc);
         return json;
+    }
+
+    /**
+     * In stage mode, how many builds the figures left out because their names are not checked
+     * against Production Stage Pattern yet, and whether there are any.
+     */
+    private static void putPending(JSONObject json, DoraCalculator calc) {
+        if (calc.stagePatternInUse() != null) {
+            long pending = calc.pendingBuilds();
+            json.put("pending_builds", pending);
+            json.put("stage_names_pending", pending > 0);
+        }
     }
 
     @GET
@@ -267,8 +281,9 @@ public class DoraApiAction implements RootAction {
                 .collect(Collectors.groupingBy(b -> Instant.ofEpochMilli(b.timestamp).atZone(period.zone).toLocalDate()));
 
         DoraCalculator calc = singleJob
-                ? new DoraCalculator(store, DoraGlobalConfiguration.get(), java.util.Collections.emptySet()).forJob(jobName)
-                : new DoraCalculator();
+                ? RequestFigures.get().calculator("job " + jobName,
+                        () -> new DoraCalculator(store, DoraGlobalConfiguration.get(), java.util.Collections.emptySet()).forJob(jobName))
+                : RequestFigures.get().calculator("", DoraCalculator::new);
         String pattern = singleJob ? "^" + java.util.regex.Pattern.quote(jobName) + "$" : getPattern();
         Map<LocalDate, DoraCalculator.Day> dora = calc.dailyMetrics(period.fromMs, period.toMs, pattern, period.zone);
 
@@ -297,6 +312,7 @@ public class DoraApiAction implements RootAction {
         json.put("time_zone", period.zone.getId());
         json.put("job", jobName != null ? jobName : "all");
         json.put("trends", trendData);
+        putPending(json, calc);
         return json;
     }
 

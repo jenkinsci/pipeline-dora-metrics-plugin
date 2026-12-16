@@ -8,6 +8,7 @@ import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraMetric;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedStage;
+import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import jenkins.model.Jenkins;
 import org.kohsuke.stapler.Stapler;
@@ -47,22 +48,22 @@ public class DoraDashboardAction implements RootAction {
 
     public DoraMetric getDeploymentFrequency() {
         return orNotAvailable("Deployment Frequency",
-                () -> new DoraCalculator().deploymentFrequency(thirtyDaysAgo(), now(), getPattern()));
+                () -> calculator().deploymentFrequency(thirtyDaysAgo(), now(), getPattern()));
     }
 
     public DoraMetric getLeadTime() {
         return orNotAvailable("Change Lead Time",
-                () -> new DoraCalculator().leadTimeForChanges(thirtyDaysAgo(), now(), getPattern()));
+                () -> calculator().leadTimeForChanges(thirtyDaysAgo(), now(), getPattern()));
     }
 
     public DoraMetric getMttr() {
         return orNotAvailable("Failed Deployment Recovery Time",
-                () -> new DoraCalculator().meanTimeToRestore(thirtyDaysAgo(), now(), getPattern()));
+                () -> calculator().meanTimeToRestore(thirtyDaysAgo(), now(), getPattern()));
     }
 
     public DoraMetric getChangeFailureRate() {
         return orNotAvailable("Change Fail Rate",
-                () -> new DoraCalculator().changeFailureRate(thirtyDaysAgo(), now(), getPattern()));
+                () -> calculator().changeFailureRate(thirtyDaysAgo(), now(), getPattern()));
     }
 
     /**
@@ -91,6 +92,37 @@ public class DoraDashboardAction implements RootAction {
     }
 
     private static final String STORE_FAILED = DoraDashboardAction.class.getName() + ".storeFailed";
+
+    /** The note for one build not checked against Production Stage Pattern yet. */
+    static final String PENDING_ONE = "1 build is not checked against the pattern yet and is left out, so counts may be low,"
+            + " and rates and times cover the checked builds only.";
+    /** The note for more, after their number. */
+    static final String PENDING_MANY = " builds are not checked against the pattern yet and are left out, so counts may be"
+            + " low, and rates and times cover the checked builds only.";
+
+    /** What the page says when {@code builds} builds are not checked against the pattern yet, or null for none. */
+    public static String pendingNote(long builds) {
+        return builds <= 0 ? null : builds == 1 ? PENDING_ONE : builds + PENDING_MANY;
+    }
+
+    /**
+     * What the page says about the builds the figures of this request left out because their
+     * names are not checked against Production Stage Pattern yet, or null when none were.
+     * index.jelly works out every figure before it asks.
+     */
+    public String getPendingNote() {
+        return storeFailedThisRequest() ? null : pendingNote(calculator().pendingBuilds());
+    }
+
+    /** {@link #PENDING_ONE}, for the page script to say it again after a new period. */
+    public String getPendingOne() {
+        return PENDING_ONE;
+    }
+
+    /** {@link #PENDING_MANY}, for the page script. */
+    public String getPendingMany() {
+        return PENDING_MANY;
+    }
 
     /** Whether a read of the database failed earlier in this request. */
     static boolean storeFailedThisRequest() {
@@ -211,6 +243,15 @@ public class DoraDashboardAction implements RootAction {
         return config != null ? config.getDashboardTopN() : 10;
     }
 
+    /**
+     * Production Stage Pattern when only builds that ran a stage matching it are deployments, for
+     * the line under the cards, or null when every successful build is one. It is a setting, not
+     * build data, so every reader of the dashboard may see it.
+     */
+    public String getProductionStagePattern() {
+        return RequestFigures.get().stagePattern;
+    }
+
     /** How many days of builds are kept, so the page can say when a period reaches past it. */
     public int getRetentionDays() {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
@@ -218,6 +259,11 @@ public class DoraDashboardAction implements RootAction {
     }
 
     private long now() { return System.currentTimeMillis(); }
+
+    /** The calculator of this request, for the jobs the user may read. */
+    private static DoraCalculator calculator() {
+        return RequestFigures.get().calculator("", DoraCalculator::new);
+    }
 
     private long thirtyDaysAgo() { return now() - (30L * 86400_000); }
 }
