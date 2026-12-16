@@ -77,6 +77,14 @@ class RealPipelineDeploymentsTest {
         return overview.getString("deployments_from") + " " + overview.getJSONObject("deployment_frequency").getString("value");
     }
 
+    /** Change Fail Rate and Failed Deployment Recovery Time of the last day, which follow deployments too. */
+    private String failures() throws Exception {
+        ProbeBuilds.classifyNow(MetricsStore.getInstance());
+        JSONObject overview = JSONObject.fromObject(j.createWebClient().goTo("dora-api/overview?days=1", "application/json")
+                .getWebResponse().getContentAsString());
+        return overview.getJSONObject("change_failure_rate").getString("value") + " " + overview.getJSONObject("mttr").getString("value");
+    }
+
     @Test
     void aScriptedRetryAroundTheDeployStageThatPassesIsOneSuccessfulDeployment() throws Exception {
         WorkflowJob job = j.createProject(WorkflowJob.class, "app");
@@ -95,6 +103,7 @@ class RealPipelineDeploymentsTest {
         assertEquals("#1 SUCCESS [Deploy to production=SUCCESS, Deploy to production=FAILURE, Build=SUCCESS]", rows);
         assertEquals("#1=SUCCESS", deployments("app"), "the retried deploy passed and the build is green: " + rows);
         assertEquals("production_stage 1.0/day", frequency());
+        assertEquals("0.0% N/A", failures(), "no failed deployment, so nothing to recover from");
     }
 
     @Test
@@ -110,6 +119,7 @@ class RealPipelineDeploymentsTest {
         assertEquals("#1 SUCCESS [Deploy to production-us=FAILURE, Deploy to production-eu=SUCCESS]", rows);
         assertEquals("#1=FAILURE", deployments("regions"), "one region never deployed, though the build is green: " + rows);
         assertEquals("production_stage 0.0/day", frequency());
+        assertEquals("100.0% N/A", failures(), "its one deployment failed and nothing deployed after it");
     }
 
     @Test
@@ -128,6 +138,7 @@ class RealPipelineDeploymentsTest {
                 + "#3 SUCCESS [Deploy to production=SUCCESS, Build=SUCCESS]", rows);
         assertEquals("#1=SUCCESS #3=SUCCESS", deployments("app-deploy-prod"), "build 2 ran no stage: " + rows);
         assertEquals("production_stage 2.0/day", frequency());
+        assertEquals("0.0% N/A", failures(), "build 2 deployed nothing, so it neither failed a deployment nor opened a recovery");
     }
 
     @Test

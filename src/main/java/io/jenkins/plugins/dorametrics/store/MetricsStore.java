@@ -1209,6 +1209,117 @@ public class MetricsStore {
     }
 
     /**
+     * As above, over production deployments, for each job with a deployment that passed from
+     * {@code fromMs} to {@code toMs}: the earliest failed deployment after that job's last successful
+     * one before {@code fromMs}. Only those jobs, since only a deployment that passed in the window
+     * can end a failure open at its start. A build that deployed nothing neither opens nor ends one.
+     * The answer also gives, by job, the builds from that last successful deployment to the window
+     * not checked against the pattern yet, and when the first of them ended. The job pattern, the
+     * branch pattern and the scope apply first, and only the job of exactly this name when
+     * {@code jobName} is set.
+     */
+    public OpenFailures failureStreaksOpenAt(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
+                                             String branchPattern, String stagePattern) {
+        boolean filtered = jobPattern != null && !".*".equals(jobPattern);
+        return read(conn -> {
+            StageMarks marks = stageMarks(conn, stagePattern);
+            OpenFailures open = new OpenFailures();
+            try (PreparedStatement ps = conn.prepareStatement(
+                    failureStreaksOpenAtSql(jobName != null, filtered, scope, branchPattern, marks))) {
+                int index = 1;
+                if (jobName != null) {
+                    ps.setString(index++, jobName);
+                }
+                ps.setLong(index++, fromMs);
+                ps.setLong(index++, toMs);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                if (filtered) {
+                    ps.setString(index++, jobPattern);
+                }
+                index = scope.bind(ps, index);
+                index = marks.bind(ps, index);
+                ps.setLong(index++, fromMs);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                index = marks.bind(ps, index);
+                index = marks.bind(ps, index);
+                ps.setLong(index++, fromMs);
+                if (branchPattern != null) {
+                    ps.setString(index, branchPattern);
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String job = rs.getString(1);
+                        long start = rs.getLong(2);
+                        if (!rs.wasNull()) {
+                            open.starts.put(job, start);
+                        }
+                        long pendingEnd = rs.getLong(3);
+                        if (!rs.wasNull()) {
+                            open.firstPendingEnd.put(job, pendingEnd);
+                            open.pendingBefore.put(job, rs.getInt(4));
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                if (!patternFailed(e)) {
+                    throw e;
+                }
+                LOGGER.log(Level.WARNING, "Failed to query open failure streaks", e);
+            }
+            return open;
+        });
+    }
+
+    /**
+     * The query of the method above. The jobs come through idx_builds_timestamp, or
+     * idx_builds_job_time for one job, then each job's last successful deployment before the window
+     * and its builds since then through idx_builds_job_time, each build's stages through
+     * idx_stages_build. The unary plus keeps SQLite off idx_builds_result, and LIMIT -1 keeps the
+     * deployment of each build worked out once rather than once for each column that reads it.
+     */
+    static String failureStreaksOpenAtSql(boolean byName, boolean filtered, JobScope scope, String branchPattern,
+                                          StageMarks marks) {
+        return jobsAndStarts(byName, filtered, scope, branchPattern, marks)
+                + " SELECT job_name, MIN(CASE WHEN d = 'FAILURE' THEN timestamp END),"
+                + " MIN(CASE WHEN d = '" + PENDING + "' THEN timestamp + duration_ms END), SUM(d = '" + PENDING + "')"
+                + " FROM (SELECT f.job_name, f.timestamp, f.duration_ms, " + deployedResult("f", marks) + " AS d"
+                + " FROM starts st INNER JOIN builds f ON f.job_name = st.job_name"
+                + " AND f.timestamp >= st.since AND f.timestamp < ?"
+                + branchCondition("f.branch", branchPattern) + " LIMIT -1)"
+                + " WHERE d IN ('FAILURE', '" + PENDING + "') GROUP BY job_name";
+    }
+
+    /**
+     * By job, the start of the earliest failed deployment still open as a window starts, and of
+     * the builds from the job's last successful deployment before the window that are not checked
+     * against Production Stage Pattern yet, how many there are and when the first of them ended.
+     */
+    public static final class OpenFailures {
+        private final HashMap<String, Long> starts = new HashMap<>();
+        private final HashMap<String, Long> firstPendingEnd = new HashMap<>();
+        private final HashMap<String, Integer> pendingBefore = new HashMap<>();
+
+        /** By job, when the earliest failed deployment still open began. */
+        public Map<String, Long> starts() {
+            return Collections.unmodifiableMap(starts);
+        }
+
+        /** By job, when the first build not checked yet ended. */
+        public Map<String, Long> firstPendingEnd() {
+            return Collections.unmodifiableMap(firstPendingEnd);
+        }
+
+        /** By job, how many builds are not checked yet. */
+        public Map<String, Integer> pendingBefore() {
+            return Collections.unmodifiableMap(pendingBefore);
+        }
+    }
+
+    /**
      * Builds that finished after {@code afterMs} and no later than {@code untilMs}, leaving out
      * the given job names. A build is stored when it finishes, so this is what an export that
      * ran at {@code afterMs} could not have seen yet, however long before that the build started.
@@ -1397,19 +1508,22 @@ public class MetricsStore {
     public static final int SUCCESSFUL_DEPLOYMENTS = 0;
     /** Where it puts the deployments that passed, were unstable or failed. */
     public static final int DEPLOYMENTS = 1;
+    /** Where it puts the failed deployments. */
+    public static final int FAILED_DEPLOYMENTS = 2;
     /** Where it puts the builds not checked against the pattern yet, always last. */
-    public static final int PENDING_BUILDS = 2;
+    public static final int PENDING_BUILDS = 3;
 
     /**
      * Counts the production deployments of a period: {@link #SUCCESSFUL_DEPLOYMENTS}, the ones that
-     * passed, were unstable or failed, and the builds not checked against the pattern yet. A
-     * deployment is a build that ran a stage matching {@code stagePattern}, or a build of a job
-     * that never recorded a stage whose job name matches it, as {@link #deployedResult} works out.
-     * A build the background check has not reached is in none of the first two. The job pattern,
-     * the branch pattern and the scope apply first.
+     * passed, were unstable or failed, {@link #FAILED_DEPLOYMENTS}, and the builds not checked against
+     * the pattern yet. A deployment is a build that ran a stage matching {@code stagePattern}, or a
+     * build of a job that never recorded a stage whose job name matches it, as {@link #deployedResult}
+     * works out. A build the background check has not reached is in none of the first three. The job
+     * pattern, the branch pattern and the scope apply first.
      */
     public long[] countStageDeployments(long fromMs, long toMs, String jobPattern, JobScope scope,
                                         String branchPattern, String stagePattern) {
+        stageCountsRead.incrementAndGet();
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
         return read(conn -> {
             StageMarks marks = stageMarks(conn, stagePattern);
@@ -1450,7 +1564,8 @@ public class MetricsStore {
      * work it out once for each.
      */
     static String countStageDeploymentsSql(boolean filtered, JobScope scope, String branchPattern, StageMarks marks) {
-        return "SELECT SUM(d = 'SUCCESS'), SUM(d IN ('SUCCESS', 'UNSTABLE', 'FAILURE')), SUM(d = 'PENDING') FROM (SELECT "
+        return "SELECT SUM(d = 'SUCCESS'), SUM(d IN ('SUCCESS', 'UNSTABLE', 'FAILURE')), SUM(d = 'FAILURE'),"
+                + " SUM(d = 'PENDING') FROM (SELECT "
                 + deployedResult("b", marks) + " AS d FROM builds b WHERE b.timestamp BETWEEN ? AND ?"
                 + (filtered ? " AND b.job_name REGEXP ?" : "")
                 + branchCondition("b.branch", branchPattern)
@@ -1611,6 +1726,8 @@ public class MetricsStore {
 
     /** Runs as each stage mode read starts, for tests. */
     volatile Runnable beforeStageRead;
+    /** How many times production deployments were counted, for tests. */
+    final java.util.concurrent.atomic.AtomicLong stageCountsRead = new java.util.concurrent.atomic.AtomicLong();
 
     /** Runs as the background check starts testing each name, on its thread, for tests. */
     volatile Runnable beforeNameTest;
@@ -1850,6 +1967,24 @@ public class MetricsStore {
      */
     static String leadTimesSql(boolean byName, boolean filtered, JobScope scope, String branchPattern,
                                StageMarks match) {
+        return jobsAndStarts(byName, filtered, scope, branchPattern, match)
+                + " SELECT b.job_name, b.timestamp, b.duration_ms, "
+                + (match == null ? "b.result" : deployedResult("b", match))
+                + ","
+                + " (SELECT MIN(c.timestamp) FROM commits c WHERE c.build_id = b.id AND c.timestamp > 0)"
+                + " FROM starts st INNER JOIN builds b ON b.job_name = st.job_name"
+                + " AND b.timestamp >= st.since AND b.timestamp <= ?"
+                + branchCondition("b.branch", branchPattern)
+                + " ORDER BY b.job_name, b.timestamp, b.id";
+    }
+
+    /**
+     * The jobs with a success in the window, or with {@code match} set a successful production
+     * deployment, and for each the start of its last one before the window, as {@code jobs} and
+     * {@code starts}. Lead time and the failures open at the start of the window both begin here.
+     */
+    private static String jobsAndStarts(boolean byName, boolean filtered, JobScope scope, String branchPattern,
+                                        StageMarks match) {
         return "WITH jobs AS (SELECT DISTINCT job_name FROM builds WHERE "
                 + (byName ? "job_name = ? AND " : "")
                 + "timestamp BETWEEN ? AND ?" + succeeded("result", match)
@@ -1861,15 +1996,7 @@ public class MetricsStore {
                 + " WHERE s.job_name = j.job_name AND s.timestamp < ?" + succeeded("s.result", match)
                 + branchCondition("s.branch", branchPattern)
                 + deployedSuccessfully("s", match)
-                + " ORDER BY s.timestamp DESC LIMIT 1), " + Long.MIN_VALUE + ") AS since FROM jobs j)"
-                + " SELECT b.job_name, b.timestamp, b.duration_ms, "
-                + (match == null ? "b.result" : deployedResult("b", match))
-                + ","
-                + " (SELECT MIN(c.timestamp) FROM commits c WHERE c.build_id = b.id AND c.timestamp > 0)"
-                + " FROM starts st INNER JOIN builds b ON b.job_name = st.job_name"
-                + " AND b.timestamp >= st.since AND b.timestamp <= ?"
-                + branchCondition("b.branch", branchPattern)
-                + " ORDER BY b.job_name, b.timestamp, b.id";
+                + " ORDER BY s.timestamp DESC LIMIT 1), " + Long.MIN_VALUE + ") AS since FROM jobs j)";
     }
 
     /**

@@ -176,6 +176,8 @@ class UnreadableReadsTest {
                 () -> store.countStageDeployments(from, now, ".*", all, "main", stage));
         reads.put("stageDeployments(String,long,long,JobScope,String)", () -> store.stageDeployments("app", from, now, all, stage));
         reads.put("checkStageNames(String)", () -> store.checkStageNames(stage));
+        reads.put("failureStreaksOpenAt(String,long,long,String,JobScope,String,String)",
+                () -> store.failureStreaksOpenAt("app", from, now, ".*", all, "main", stage));
         reads.put("getJobStats(long,long,int,String)", () -> store.getJobStats(from, now, 10, "avg_dur DESC"));
         reads.put("getJobStats(long,long,int,String,Set)", () -> store.getJobStats(from, now, 10, "failure_rate DESC", none));
         reads.put("getJobStats(long,long,int,String,JobScope)", () -> store.getJobStats(from, now, 10, "avg_dur DESC", all));

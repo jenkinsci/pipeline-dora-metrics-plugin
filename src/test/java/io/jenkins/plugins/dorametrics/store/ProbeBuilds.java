@@ -13,6 +13,11 @@ public final class ProbeBuilds {
 
     private ProbeBuilds() {}
 
+    /** How many times {@code store} counted production deployments, for the tests outside its package. */
+    public static long stageCountsRead(MetricsStore store) {
+        return store.stageCountsRead.get();
+    }
+
     /** The eleven builds, each a minute apart, the first at {@code start}. */
     public static void record(MetricsStore store, long start) {
         long at = start;

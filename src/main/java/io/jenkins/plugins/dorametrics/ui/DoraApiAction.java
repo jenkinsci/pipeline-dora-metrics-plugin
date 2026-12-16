@@ -151,11 +151,16 @@ public class DoraApiAction implements RootAction {
         json.put("time_zone", period.zone.getId());
         json.put("deployment_frequency", metricToJson(calc.deploymentFrequency(period, pattern)));
         json.put("lead_time", timeToJson(calc.leadTimeForChanges(fromMs, toMs, pattern)));
-        json.put("mttr", timeToJson(calc.meanTimeToRestore(fromMs, toMs, pattern)));
-        json.put("change_failure_rate", metricToJson(calc.changeFailureRate(fromMs, toMs, pattern)));
+        json.put("mttr", timeToJson(calc.medianTimeToRestore(fromMs, toMs, pattern)));
+        DoraMetric failureRate = calc.changeFailureRate(fromMs, toMs, pattern);
+        json.put("change_failure_rate", metricToJson(failureRate));
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        String deploymentsFrom = calc.deploymentsFrom();
+        // counting every build, the fail rate is already the build failure rate
+        json.put("build_failure_rate", buildRateToJson("every_build".equals(deploymentsFrom)
+                ? failureRate : calc.buildFailureRate(fromMs, toMs, pattern)));
         json.put("retention_days", config != null ? config.getRetentionDays() : 365);
-        json.put("deployments_from", calc.deploymentsFrom());
+        json.put("deployments_from", deploymentsFrom);
         putPending(json, calc);
         return json;
     }
@@ -597,6 +602,18 @@ public class DoraApiAction implements RootAction {
         j.put("color", m.band.color);
         // nothing to measure is null, because 0 is a real value for three of the four
         j.put("raw_value", orNull(m.band == DoraCalculator.DoraBand.NONE ? null : m.rawValue));
+        return j;
+    }
+
+    /**
+     * The build failure rate as {@link #metricToJson} gives a metric, with its own name and band
+     * N/A, since DORA's bands rate deployments. raw_value is null only when no build finished.
+     */
+    static JSONObject buildRateToJson(DoraMetric m) {
+        JSONObject j = metricToJson(m);
+        j.put("name", DoraCalculator.BUILD_FAILURE_RATE);
+        j.put("band", DoraCalculator.DoraBand.NONE.label);
+        j.put("color", DoraCalculator.DoraBand.NONE.color);
         return j;
     }
 

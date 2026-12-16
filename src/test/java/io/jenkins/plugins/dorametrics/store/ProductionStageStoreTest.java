@@ -111,7 +111,7 @@ class ProductionStageStoreTest {
                 // three app-deploy, two app-scripted, team/deploy-prod, app-catch#2, web#3 and app-aborted#1,
                 // aborted after its deploy stage passed, passed, and two app-deploy-fails, two
                 // app-smoke-fails, app-catch#1 and app-aborted#2 failed, and none is pending
-                assertEquals("[9, 15, 0]", first.get(0));
+                assertEquals("[9, 15, 6, 0]", first.get(0));
                 assertEquals("[Deploy to production, Deploy to production-eu, Deploy to production-us]", first.get(first.size() - 1));
             }
         }
@@ -153,7 +153,7 @@ class ProductionStageStoreTest {
         assertEquals(List.of("Deploy to prod-1", "Deploy to prod-2", "Deploy to prod-3", "Deploy to prod-4", "Deploy to prod-5",
                 "Deploy to prod-6"), store.checkStageNames(DEFAULT_PATTERN).names);
         ProbeBuilds.classifyNow(store, DEFAULT_PATTERN);
-        assertEquals("[6, 6, 0]", Arrays.toString(store.countStageDeployments(now - DAY, now, ".*", JobScope.excluding(Set.of()),
+        assertEquals("[6, 6, 0, 0]", Arrays.toString(store.countStageDeployments(now - DAY, now, ".*", JobScope.excluding(Set.of()),
                 null, DEFAULT_PATTERN)));
         // more rows than the check reads: only the newest are read, whatever their names
         try (Connection conn = DriverManager.getConnection(url("many.db"));

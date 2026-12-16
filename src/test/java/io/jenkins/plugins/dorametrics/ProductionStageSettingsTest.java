@@ -202,7 +202,7 @@ class ProductionStageSettingsTest {
         long now = System.currentTimeMillis();
         long[] counts = store.countStageDeployments(now - 86_400_000L, now, ".*",
                 io.jenkins.plugins.dorametrics.store.JobScope.excluding(java.util.Set.of()), null, "Smoke.*");
-        assertEquals("[0, 2, 0]", java.util.Arrays.toString(counts), "the two smoke tests that failed, and nothing pending");
+        assertEquals("[0, 2, 2, 0]", java.util.Arrays.toString(counts), "the two smoke tests that failed, and nothing pending");
         config.setDeploymentsFromProductionStage(false);
         assertEquals(null, ProbeBuilds.stagePatternHandedTo(store));
 

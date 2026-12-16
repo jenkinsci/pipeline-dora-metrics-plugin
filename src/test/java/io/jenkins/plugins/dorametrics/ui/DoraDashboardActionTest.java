@@ -49,7 +49,7 @@ class DoraDashboardActionTest {
             DoraDashboardAction action = new DoraDashboardAction();
             assertNotAvailable("Deployment Frequency", action.getDeploymentFrequency());
             assertNotAvailable("Change Lead Time", action.getLeadTime());
-            assertNotAvailable("Failed Deployment Recovery Time", action.getMttr());
+            assertNotAvailable("Failed Deployment Recovery Time", action.getMedianTimeToRestore());
             assertNotAvailable("Change Fail Rate", action.getChangeFailureRate());
             assertEquals(List.of(), failures.getMessages());
         }
@@ -66,7 +66,7 @@ class DoraDashboardActionTest {
             DoraDashboardAction action = new DoraDashboardAction();
             assertNotAvailable("Deployment Frequency", action.getDeploymentFrequency());
             assertNotAvailable("Change Lead Time", action.getLeadTime());
-            assertNotAvailable("Failed Deployment Recovery Time", action.getMttr());
+            assertNotAvailable("Failed Deployment Recovery Time", action.getMedianTimeToRestore());
             assertNotAvailable("Change Fail Rate", action.getChangeFailureRate());
         } finally {
             MetricsStore.setInstance(null);

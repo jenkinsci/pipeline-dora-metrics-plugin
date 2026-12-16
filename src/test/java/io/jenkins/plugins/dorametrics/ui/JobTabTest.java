@@ -81,7 +81,7 @@ class JobTabTest {
             Map<String, DoraCalculator.DoraMetric> cards = new LinkedHashMap<>();
             cards.put("Deployment Frequency", tab.getDeploymentFrequency());
             cards.put("Change Lead Time", tab.getLeadTime());
-            cards.put("Failed Deployment Recovery Time", tab.getMttr());
+            cards.put("Failed Deployment Recovery Time", tab.getMedianTimeToRestore());
             cards.put("Change Fail Rate", tab.getChangeFailureRate());
             assertNotNull(tab.getStoreProblem(), "the database could not be read");
             cards.forEach((name, card) -> {

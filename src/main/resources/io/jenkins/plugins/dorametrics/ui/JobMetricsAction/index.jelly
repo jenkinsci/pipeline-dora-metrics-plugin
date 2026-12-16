@@ -10,7 +10,7 @@
         <j:set var="avgDuration" value="${it.avgDurationFormatted}"/>
         <j:set var="df" value="${it.deploymentFrequency}"/>
         <j:set var="leadTime" value="${it.leadTime}"/>
-        <j:set var="mttr" value="${it.mttr}"/>
+        <j:set var="mttr" value="${it.medianTimeToRestore}"/>
         <j:set var="cfr" value="${it.changeFailureRate}"/>
         <j:set var="slowestStages" value="${it.slowestStages}"/>
         <j:set var="storeProblem" value="${it.storeProblem}"/>

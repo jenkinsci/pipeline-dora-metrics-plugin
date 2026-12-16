@@ -10,15 +10,17 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * What the figures of one page or one answer are worked out with: Production Stage Pattern as the
- * settings held it when the request first asked, and one calculator for each job or for all jobs,
- * so a setting saved while the request reads changes none of its figures. Outside a request each
- * call gets its own.
+ * What the figures of one page or one answer are worked out with: one instant, Production Stage
+ * Pattern as the settings held it when the request first asked, and one calculator for each job or
+ * for all jobs, so the cards of a page cover the same period, read each count once, and a setting
+ * saved while the request reads changes none of its figures. Outside a request each call gets its
+ * own.
  */
 final class RequestFigures {
 
     private static final String KEY = RequestFigures.class.getName();
 
+    final long now = System.currentTimeMillis();
     /** Production Stage Pattern when only builds that ran a stage matching it are deployments, or null. */
     final String stagePattern = DoraGlobalConfiguration.stagePatternInUse(DoraGlobalConfiguration.get());
     private final Map<String, DoraCalculator> calculators = new HashMap<>();

@@ -58,6 +58,7 @@ class ProductionStageViewsTest {
     private static final String LINE = "Deployments: builds that ran a stage matching ";
     private static final String LINE_END = ". A job that never recorded a stage counts when its name matches.";
     private static final String NO_DEPLOYMENT = "No production deployment in this period";
+    private static final String BUILD_RATE = "Build Failure Rate: ";
 
     private JenkinsRule j;
     private MetricsStore store;
@@ -144,6 +145,16 @@ class ProductionStageViewsTest {
         DomElement note = note(page);
         assertNotNull(note, "the tab says why there is no frequency: " + page.asXml());
         return note.asNormalizedText();
+    }
+
+    private static DomElement buildRate(HtmlPage page) {
+        return page.getElementById("dora-build-failure-rate");
+    }
+
+    private static String buildRateText(HtmlPage page) {
+        DomElement line = buildRate(page);
+        assertNotNull(line, "the dashboard still shows the build failure rate: " + page.asXml());
+        return line.asNormalizedText();
     }
 
     /** The overview of the last day once every stage name is checked against the pattern in use. */
@@ -381,6 +392,8 @@ class ProductionStageViewsTest {
             assertTrue(overview.contains("Besides the builds of the period, pending_builds counts a job's builds since its last "
                     + "successful deployment before the period when the job has a successful deployment in it, and a lead time "
                     + "after a build not checked yet is left out, since that build may have deployed the commits."), overview);
+            assertTrue(overview.contains("A recovery after a build not checked yet is left out too, since that build may have "
+                    + "started or ended a failure."), overview);
             assertFalse(overview.contains("missing deployments"), "pending figures are not only short: " + overview);
             // the rule as README states it
             assertTrue(overview.contains("stages with the same name in one build count as attempts of one stage"), overview);
@@ -539,5 +552,140 @@ class ProductionStageViewsTest {
         assertTrue(!off.get(), "the box was unchecked while the request was reading");
         assertEquals(figures(deploys), figures(unchecked), "the setting read when the request began");
         assertTrue(unchecked.has("stage_names_pending"), unchecked.toString());
+    }
+
+    @Test
+    void theOverviewGivesTheBuildFailureRateInBothModesInTheApiAndTheTool() throws Exception {
+        ProbeBuilds.record(store, System.currentTimeMillis() - HOUR);
+        users(j.jenkins.getItem("app-deploy"), j.jenkins.getItem("app-pr-skip"), j.jenkins.getItem("app-smoke-fails"));
+
+        for (boolean everyBuild : new boolean[] {true, false}) {
+            settings("deploymentsFromProductionStage", !everyBuild, "productionStagePattern", DEFAULT_PATTERN);
+            for (String user : new String[] {"admin", "alice"}) {
+                String which = (everyBuild ? "every build, " : "stage mode, ") + user;
+                boolean admin = "admin".equals(user);
+                JSONObject rest = overview(as(user));
+                assertTrue(rest.has("build_failure_rate"), which + ": " + rest);
+                JSONObject builds = rest.getJSONObject("build_failure_rate");
+                JSONObject deployments = rest.getJSONObject("change_failure_rate");
+                assertEquals("Build Failure Rate", builds.getString("name"), which);
+                assertEquals(admin ? "36.4%" : "28.6%", builds.getString("value"), which + ", 4 of 11 builds or 2 of 7 failed");
+                assertEquals(admin ? 400.0 / 11 : 200.0 / 7, builds.getDouble("raw_value"), 1e-9, which);
+                assertEquals("N/A", builds.getString("band"), which + ", the bands rate deployments, not builds");
+                assertEquals("#6e7781", builds.getString("color"), which);
+                if (everyBuild) {
+                    assertEquals(deployments.getString("value"), builds.getString("value"), which);
+                    assertEquals(deployments.getDouble("raw_value"), builds.getDouble("raw_value"), 0.0, which);
+                } else {
+                    assertEquals(admin ? "44.4%" : "40.0%", deployments.getString("value"),
+                            which + ", 4 of 9 deployments or 2 of 5 failed");
+                }
+                try (McpTestClient client = McpTestClient.open(Transport.STREAMABLE, j.getURL(), user, tokens.get(user))) {
+                    ToolResult result = client.call("getDoraOverview", args("days", 1));
+                    assertFalse(result.isError(), result.text());
+                    assertEquals(rest.toString(), result.data().toString(), which);
+                }
+            }
+        }
+    }
+
+    @Test
+    void theBuildFailureRateHasNothingToMeasureWithoutAFinishedBuild() throws Exception {
+        ProbeBuilds.build(store, "app-deploy", 1, System.currentTimeMillis() - HOUR, "ABORTED", "Deploy to production=SUCCESS");
+
+        for (boolean everyBuild : new boolean[] {true, false}) {
+            settings("deploymentsFromProductionStage", !everyBuild, "productionStagePattern", DEFAULT_PATTERN);
+            JSONObject overview = overview(browser());
+            assertTrue(overview.has("build_failure_rate"), overview.toString());
+            JSONObject builds = overview.getJSONObject("build_failure_rate");
+            assertEquals("N/A", builds.getString("value"), builds.toString());
+            assertEquals("N/A", builds.getString("band"), builds.toString());
+            assertTrue(builds.get("raw_value") instanceof net.sf.json.JSONNull, builds.toString());
+        }
+    }
+
+    @Test
+    void theDashboardShowsTheBuildFailureRateUnderTheFailureCardInStageMode() throws Exception {
+        ProbeBuilds.record(store, System.currentTimeMillis() - HOUR);
+        assertNull(dashboard().getElementById("dora-build-failure-rate"), "the fail rate is the build failure rate");
+
+        stageMode(DEFAULT_PATTERN);
+        HtmlPage page = dashboard();
+        assertEquals("44.4%", page.getElementById("kpi-cfr-value").asNormalizedText());
+        assertEquals(BUILD_RATE + "36.4%", buildRateText(page));
+        DomNode card = page.getFirstByXPath("//div[@class='jenkins-card'][div[@class='jenkins-card__title' and "
+                + "normalize-space()='Change Fail Rate']]");
+        assertNotNull(card, page.asXml());
+        assertTrue(card.isAncestorOf(buildRate(page)), "it is read with the failure card");
+
+        stageMode("Release to production");
+        page = dashboard();
+        assertEquals("N/A", page.getElementById("kpi-cfr-value").asNormalizedText(), "nothing deployed yet");
+        assertEquals(BUILD_RATE + "36.4%", buildRateText(page));
+    }
+
+    @Test
+    void theBuildFailureRateLineTakesItsValueAsText() throws Exception {
+        stageMode("<script>alert(1)</script>|" + DEFAULT_PATTERN);
+        JenkinsRule.WebClient wc = j.createWebClient();
+        // HtmlUnit cannot parse Chart.js, so its error is let through and the charts are stubbed below
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+        HtmlPage page = wc.goTo("dora-metrics");
+        wc.waitForBackgroundJavaScript(10_000);
+        assertEquals(BUILD_RATE + "N/A", buildRateText(page), "an empty store");
+        assertEquals(1, buildRate(page).getChildElementCount(), "the value is the only element in the line");
+
+        String value = "<img src=x onerror=alert(1)>";
+        page.executeJavaScript("window.fetch = function(url) {"
+                + "  var body = { period_days: 7, time_zone: 'UTC', retention_days: 365, trends: [],"
+                + "    slowest: [], most_failing: [], most_improved: [], flakiest: [],"
+                + "    build_failure_rate: { name: 'Build Failure Rate', value: '" + value + "', band: 'N/A' } };"
+                + "  return Promise.resolve({ ok: true, status: 200, json: function() { return Promise.resolve(body); } });"
+                + "};"
+                + "renderBuildChart = function() {}; renderDurationChart = function() {}; renderSparklines = function() {};");
+        page.executeJavaScript("setDays(7, null);");
+        wc.waitForBackgroundJavaScript(5_000);
+        assertEquals(value, String.valueOf(page.executeJavaScript(
+                "(function() { var e = document.getElementById('kpi-bfr-value'); return e ? e.textContent : 'missing'; })()")
+                .getJavaScriptResult()), "a new period sets the value, as text");
+        assertEquals("0", String.valueOf(page.executeJavaScript(
+                "String(document.querySelectorAll('#dora-build-failure-rate img').length)").getJavaScriptResult()),
+                "no markup was made from it");
+    }
+
+    @Test
+    void aDatabaseThatCannotBeReadLeavesTheBuildFailureRateAtNotAvailable() throws Exception {
+        ProbeBuilds.record(store, System.currentTimeMillis() - HOUR);
+        stageMode(DEFAULT_PATTERN);
+        ProbeBuilds.classifyNow(store);
+        Path db = store.getDatabaseFile().toPath();
+        Files.move(db, db.resolveSibling("metrics.db.moved"));
+        try {
+            HtmlPage page = dashboardNow();
+            assertNotNull(page.getElementById("dora-store-error"), page.asXml());
+            assertEquals("N/A", page.getElementById("kpi-cfr-value").asNormalizedText());
+            assertEquals(BUILD_RATE + "N/A", buildRateText(page));
+        } finally {
+            Files.move(db.resolveSibling("metrics.db.moved"), db);
+        }
+    }
+
+    @Test
+    void theOverviewToolDescribesTheBuildFailureRate() throws Exception {
+        users();
+        try (McpTestClient client = McpTestClient.open(Transport.STREAMABLE, j.getURL(), "alice", tokens.get("alice"))) {
+            JSONArray listed = client.listTools().getJSONArray("tools");
+            String overview = null;
+            for (int i = 0; i < listed.size(); i++) {
+                if ("getDoraOverview".equals(listed.getJSONObject(i).getString("name"))) {
+                    overview = listed.getJSONObject(i).getString("description");
+                }
+            }
+            assertNotNull(overview);
+            assertTrue(overview.contains("Then all four metrics follow only those builds"), overview);
+            assertTrue(overview.contains("build_failure_rate is the share of failed builds among the builds that passed, "
+                    + "were unstable or failed, so it equals change_failure_rate under every_build. It is not rated, so "
+                    + "its band is N/A, and its raw_value is null when no build finished."), overview);
+        }
     }
 }

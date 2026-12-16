@@ -108,7 +108,7 @@ class EveryBuildGoldenTest {
         json.put("avg_duration", tab.getAvgDurationFormatted());
         json.put("deployment_frequency", DoraApiAction.metricToJson(tab.getDeploymentFrequency()));
         json.put("lead_time", DoraApiAction.timeToJson(tab.getLeadTime()));
-        json.put("mttr", DoraApiAction.timeToJson(tab.getMttr()));
+        json.put("mttr", DoraApiAction.timeToJson(tab.getMedianTimeToRestore()));
         json.put("change_failure_rate", DoraApiAction.metricToJson(tab.getChangeFailureRate()));
         JSONArray stages = new JSONArray();
         for (RankedStage s : tab.getSlowestStages()) {
@@ -125,6 +125,7 @@ class EveryBuildGoldenTest {
         JSONObject read = new JSONObject();
         JSONObject overview = api(wc, "dora-api/overview?days=30&tz=UTC");
         overview.remove("deployments_from");
+        overview.remove("build_failure_rate");
         read.put("overview", overview);
         read.put("trends", datesAsOffsets(api(wc, "dora-api/trends?days=30&tz=UTC")));
         for (FreeStyleProject job : jobs) {

@@ -149,6 +149,8 @@ function loadAll(initial) {
         updateKpiCard('lt', data.lead_time);
         updateKpiCard('mttr', data.mttr);
         updateKpiCard('cfr', data.change_failure_rate);
+        var buildRate = document.getElementById('kpi-bfr-value');
+        if (buildRate && data.build_failure_rate) buildRate.textContent = data.build_failure_rate.value;
         showRangeNote(data.retention_days);
         showNamesPending(data.pending_builds);
     });

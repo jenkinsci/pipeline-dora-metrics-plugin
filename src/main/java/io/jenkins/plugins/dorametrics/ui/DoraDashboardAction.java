@@ -56,14 +56,24 @@ public class DoraDashboardAction implements RootAction {
                 () -> calculator().leadTimeForChanges(thirtyDaysAgo(), now(), getPattern()));
     }
 
-    public DoraMetric getMttr() {
+    public DoraMetric getMedianTimeToRestore() {
         return orNotAvailable("Failed Deployment Recovery Time",
-                () -> calculator().meanTimeToRestore(thirtyDaysAgo(), now(), getPattern()));
+                () -> calculator().medianTimeToRestore(thirtyDaysAgo(), now(), getPattern()));
     }
 
     public DoraMetric getChangeFailureRate() {
         return orNotAvailable("Change Fail Rate",
                 () -> calculator().changeFailureRate(thirtyDaysAgo(), now(), getPattern()));
+    }
+
+    /**
+     * The share of failed builds, for the line under the failure card when only builds that ran a
+     * production deploy stage are deployments, or null when every successful build is one, since the
+     * card then shows it already.
+     */
+    public DoraMetric getBuildFailureRate() {
+        return getProductionStagePattern() == null ? null : orNotAvailable(DoraCalculator.BUILD_FAILURE_RATE,
+                () -> calculator().buildFailureRate(thirtyDaysAgo(), now(), getPattern()));
     }
 
     /**
@@ -258,7 +268,7 @@ public class DoraDashboardAction implements RootAction {
         return config != null ? config.getRetentionDays() : 365;
     }
 
-    private long now() { return System.currentTimeMillis(); }
+    private long now() { return RequestFigures.get().now; }
 
     /** The calculator of this request, for the jobs the user may read. */
     private static DoraCalculator calculator() {

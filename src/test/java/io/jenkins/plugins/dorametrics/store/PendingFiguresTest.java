@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The figures of a period while the background check has not reached every build. A figure may
  * leave out what is not checked yet, and then the period counts those builds, but every lead time
- * it shows is the one it has once every build is checked.
+ * and every recovery it shows is the one it has once every build is checked.
  */
 class PendingFiguresTest {
 
@@ -118,10 +118,84 @@ class PendingFiguresTest {
         store.close();
     }
 
+    @Test
+    void aBuildNotCheckedBeforeThePeriodLeavesOutTheRecoveryItCouldChange() {
+        MetricsStore store = store("e2.db");
+        ProbeBuilds.build(store, "rc", 1, FROM - HOUR, HOUR / 4, "FAILURE", null, List.of(), DEP + "=FAILURE");
+        ProbeBuilds.build(store, "rc", 3, FROM + HOUR, HOUR / 2, "FAILURE", null, List.of(), DEP + "=FAILURE");
+        long fourth = ProbeBuilds.build(store, "rc", 4, FROM + 3 * HOUR, HOUR / 2, "SUCCESS", null, List.of(), DEP + "=SUCCESS");
+        // imported last, before the period, it ended the failure of #1
+        ProbeBuilds.build(store, "rc", 2, FROM - HOUR / 2, HOUR / 4, "SUCCESS", null, List.of(), DEP + "=SUCCESS");
+        checkUpTo(store, DEP, stageIdOf(store, fourth), Long.MAX_VALUE);
+        DoraCalculator pending = calculator(store);
+        assertEquals("N/A", pending.medianTimeToRestore(FROM, NOW, ".*").displayValue,
+                "the recovery #4 ends is not 4.5 hours: #2 may have ended the failure of #1 before the period");
+        assertEquals(1, pending.pendingBuilds(), "the build before the period is counted, though the period has none");
+
+        checkUpTo(store, DEP, Long.MAX_VALUE, Long.MAX_VALUE);
+        DoraCalculator checked = calculator(store);
+        assertEquals(2.5 * HOUR, checked.medianTimeToRestore(FROM, NOW, ".*").rawValue, "from the start of #3 to the end of #4");
+        assertEquals(0, checked.pendingBuilds());
+        store.close();
+    }
+
+    @Test
+    void aBuildNotCheckedThatStartedBeforeThePeriodLeavesOutEveryRecoveryOfItsJobWhateverItsEnd() {
+        MetricsStore store = store("e4.db");
+        // ok: a failed deployment long before the period, then in it a failure and a green deployment ending 3 hours in
+        ProbeBuilds.build(store, "ok", 1, FROM - 10 * HOUR, HOUR / 2, "FAILURE", null, List.of(), DEP + "=FAILURE");
+        ProbeBuilds.build(store, "ok", 3, FROM + HOUR, HOUR / 2, "FAILURE", null, List.of(), DEP + "=FAILURE");
+        long okLast = ProbeBuilds.build(store, "ok", 4, FROM + 2 * HOUR, HOUR, "SUCCESS", null, List.of(), DEP + "=SUCCESS");
+        // ko: nothing failed before the period, then the same in it
+        ProbeBuilds.build(store, "ko", 2, FROM + HOUR, HOUR / 2, "FAILURE", null, List.of(), DEP + "=FAILURE");
+        long koLast = ProbeBuilds.build(store, "ko", 3, FROM + 2 * HOUR, HOUR, "SUCCESS", null, List.of(), DEP + "=SUCCESS");
+        // recorded last, as an import does: each started an hour before the period and ran 20 hours
+        ProbeBuilds.build(store, "ok", 2, FROM - HOUR, 20 * HOUR, "SUCCESS", null, List.of(), DEP + "=SUCCESS");
+        ProbeBuilds.build(store, "ko", 1, FROM - HOUR, 20 * HOUR, "FAILURE", null, List.of(), DEP + "=FAILURE");
+        checkUpTo(store, DEP, Math.max(stageIdOf(store, okLast), stageIdOf(store, koLast)), Long.MAX_VALUE);
+        List<String> okWaiting = restoreRows(store, "ok");
+        List<String> koWaiting = restoreRows(store, "ko");
+        DoraCalculator ok = calculator(store);
+        DoraCalculator ko = calculator(store);
+        assertEquals("N/A", ok.medianTimeToRestore(FROM, NOW, "ok").displayValue,
+                "the recovery #4 ends is not 13 hours: #2 may have ended the failure of #1, whatever its end");
+        assertEquals("N/A", ko.medianTimeToRestore(FROM, NOW, "ko").displayValue,
+                "the recovery #3 ends is not 2 hours: #1 may have failed before the period, whatever its end");
+        assertEquals(1, ok.pendingBuilds());
+        assertEquals(1, ko.pendingBuilds());
+
+        checkUpTo(store, DEP, Long.MAX_VALUE, Long.MAX_VALUE);
+        assertEquals(2.0 * HOUR, calculator(store).medianTimeToRestore(FROM, NOW, "ok").rawValue, "#2 ended the failure of #1");
+        assertEquals(4.0 * HOUR, calculator(store).medianTimeToRestore(FROM, NOW, "ko").rawValue, "from the start of #1");
+        // the reviewer's assertion: what shows while a build waits is there once all is checked
+        assertTrue(restoreRows(store, "ok").containsAll(okWaiting), okWaiting + " while #2 waits");
+        assertTrue(restoreRows(store, "ko").containsAll(koWaiting), koWaiting + " while #1 waits");
+        store.close();
+    }
+
+    private static List<String> restoreRows(MetricsStore store, String job) {
+        List<String> rows = new ArrayList<>();
+        for (long[] row : calculator(store).forJob(job).restoreTimes(FROM, NOW, Pattern.quote(job))) {
+            rows.add(row[0] + ":" + row[1]);
+        }
+        rows.sort(null);
+        return rows;
+    }
+
     // === two seeded data sets, read at several points of the background check ===
 
     private static final String[] JOBS = {"alpha", "beta-deploy-prod", "gamma", "delta", "eps-inner", "zero-lead", "overlap",
         "neg-lead"};
+    /** A job with a build that starts a few hours before each period and runs on into it, past the recoveries there. */
+    private static final String ACROSS = "across";
+    private static final List<String> READ_JOBS = readJobs();
+
+    private static List<String> readJobs() {
+        List<String> jobs = new ArrayList<>(List.of(JOBS));
+        jobs.add(ACROSS);
+        return jobs;
+    }
+
     private static final String[][] PERIODS = {
         {"2026-11-11", "2026-12-10", "UTC"},
         {"2026-12-01", "2026-12-07", "Asia/Kolkata"},
@@ -216,6 +290,46 @@ class PendingFiguresTest {
         return builds;
     }
 
+    /**
+     * The builds of {@link #ACROSS}: one to three a day from October to December 2026, a third of
+     * them failing, and before each period one that starts one to six hours earlier and runs 12
+     * to 40 hours, so it ends after recoveries in the period and is recorded after them.
+     */
+    static List<Build> across(boolean c) {
+        Random r = new Random(c ? 20261215L : 20261214L);
+        List<Build> builds = new ArrayList<>();
+        int number = 0;
+        for (LocalDate d = LocalDate.of(2026, 10, 1); !d.isAfter(LocalDate.of(2026, 12, 10)); d = d.plusDays(1)) {
+            int perDay = 1 + r.nextInt(3);
+            for (int k = 0; k < perDay; k++) {
+                number++;
+                long start = d.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() + (30 + r.nextInt(23 * 60)) * MIN;
+                String result = r.nextInt(3) == 0 ? "FAILURE" : "SUCCESS";
+                builds.add(new Build(ACROSS, number, start, (1 + r.nextInt(90)) * MIN, result, "main",
+                        List.of(new Stage(DEP, result)), List.of()));
+            }
+        }
+        for (String[] period : PERIODS) {
+            long from = LocalDate.parse(period[0]).atStartOfDay(ZoneId.of(period[2])).toInstant().toEpochMilli();
+            number++;
+            String result = r.nextBoolean() ? "FAILURE" : "SUCCESS";
+            builds.add(new Build(ACROSS, number, from - (1 + r.nextInt(6)) * HOUR, (12 + r.nextInt(29)) * HOUR, result, "main",
+                    List.of(new Stage(DEP, result)), List.of()));
+        }
+        return builds;
+    }
+
+    /** The long builds of {@link #ACROSS} recorded last, as an import adds them after the rest. */
+    private static List<Build> longOnesLast(List<Build> order) {
+        List<Build> out = new ArrayList<>();
+        List<Build> late = new ArrayList<>();
+        for (Build b : order) {
+            (ACROSS.equals(b.job()) && b.duration() >= 12 * HOUR ? late : out).add(b);
+        }
+        out.addAll(late);
+        return out;
+    }
+
     /** As a live controller records builds, as each ends. */
     private static List<Build> asTheyEnd(List<Build> builds) {
         List<Build> order = new ArrayList<>(builds);
@@ -239,10 +353,11 @@ class PendingFiguresTest {
     void setBReadAtEachPointOfTheCheckShowsOnlyFiguresItHasOnceAllIsChecked() throws Exception {
         List<Build> builds = dataSet(false);
         assertEquals(659, builds.size());
+        builds.addAll(across(false));
         String[] patterns = {DoraGlobalConfiguration.DEFAULT_STAGE_PATTERN, "(?i).*(deploy|smoke).*"};
         Tally tally = new Tally();
-        compare("B live", asTheyEnd(builds), patterns, tally);
-        compare("B import", importedLate(builds), patterns, tally);
+        compare("B live", longOnesLast(asTheyEnd(builds)), patterns, tally);
+        compare("B import", longOnesLast(importedLate(builds)), patterns, tally);
         tally.check(false);
     }
 
@@ -250,10 +365,11 @@ class PendingFiguresTest {
     void setCReadAtEachPointOfTheCheckShowsOnlyFiguresItHasOnceAllIsChecked() throws Exception {
         List<Build> builds = dataSet(true);
         assertEquals(655, builds.size());
+        builds.addAll(across(true));
         String[] patterns = {DoraGlobalConfiguration.DEFAULT_STAGE_PATTERN, "(?i).*(deploy|smoke).*", DEP};
         Tally tally = new Tally();
-        compare("C live", asTheyEnd(builds), patterns, tally);
-        compare("C import", importedLate(builds), patterns, tally);
+        compare("C live", longOnesLast(asTheyEnd(builds)), patterns, tally);
+        compare("C import", longOnesLast(importedLate(builds)), patterns, tally);
         // only here a lead time is left out for a build before the period alone, so the count of those matters
         tally.check(true);
     }
@@ -264,13 +380,22 @@ class PendingFiguresTest {
         long leadTimes;
         long leftOut;
         long leftOutWithPendingOnlyBefore;
+        long restores;
+        long restoresLeftOut;
+        long restoresLeftOutForABuildBefore;
+        long ownEndNotThere;
         long reads;
 
         void check(boolean leftOutForBuildsBefore) {
             System.out.println("pending figures: " + reads + " reads, " + leadTimes + " lead times shown, " + leftOut
-                    + " left out, " + leftOutWithPendingOnlyBefore + " of them counted only before the period");
+                    + " left out, " + leftOutWithPendingOnlyBefore + " of them counted only before the period, "
+                    + restores + " recoveries shown, " + restoresLeftOut + " left out, " + restoresLeftOutForABuildBefore
+                    + " of them only since a build before the period counts as ending at its start, where keeping that build's"
+                    + " own end shows " + ownEndNotThere + " that are not there once all is checked");
             assertEquals(List.of(), wrong.subList(0, Math.min(20, wrong.size())), wrong.size() + " wrong");
             assertTrue(leftOut > 0, "some lead times were left out while builds were pending");
+            assertTrue(restoresLeftOut > 0, "some recoveries were left out while builds were pending");
+            assertTrue(ownEndNotThere > 0, "the data has builds before a period that decide a recovery in it");
             if (leftOutForBuildsBefore) {
                 assertTrue(leftOutWithPendingOnlyBefore > 0, "and some of them only for a build before the period");
             }
@@ -349,7 +474,7 @@ class PendingFiguresTest {
                     ZoneId zone = ZoneId.of(period[2]);
                     long from = LocalDate.parse(period[0]).atStartOfDay(zone).toInstant().toEpochMilli();
                     long to = LocalDate.parse(period[1]).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1;
-                    for (String job : JOBS) {
+                    for (String job : READ_JOBS) {
                         String where = label + " " + pattern.substring(0, Math.min(20, pattern.length())) + " at " + stop + " "
                                 + period[0] + ".." + period[1] + " " + job;
                         List<Build> ofJob = new ArrayList<>();
@@ -375,7 +500,38 @@ class PendingFiguresTest {
                         shown.sort(null);
                         long[] counted = store.countStageDeployments(from, to, Pattern.quote(job), ALL, null, pattern);
                         long pending = counted[MetricsStore.PENDING_BUILDS] + read.pendingBefore().getOrDefault(job, 0);
-                        tally.reads += 2;
+                        DoraCalculator recovery = new DoraCalculator(store, null, Set.of()).countingStagesOf(pattern).forJob(job);
+                        List<String> restoresShown = new ArrayList<>();
+                        for (long[] row : recovery.restoreTimes(from, to, Pattern.quote(job))) {
+                            restoresShown.add(row[0] + ":" + row[1]);
+                        }
+                        restoresShown.sort(null);
+                        List<String> restoresNow = restores(ofJob, now, buildIds, from, to);
+                        List<String> restoresTruth = restores(ofJob, truth, buildIds, from, to);
+                        List<String> ownEnd = restores(ofJob, now, buildIds, from, to, true);
+                        tally.restoresLeftOutForABuildBefore += ownEnd.size() - restoresNow.size();
+                        List<String> notThere = new ArrayList<>(ownEnd);
+                        for (String row : restoresTruth) {
+                            notThere.remove(row);
+                        }
+                        tally.ownEndNotThere += notThere.size();
+                        tally.reads += 3;
+                        tally.restores += restoresShown.size();
+                        if (!restoresShown.equals(restoresNow)) {
+                            tally.wrong.add(where + ": recoveries " + restoresShown + ", the walk gives " + restoresNow);
+                        }
+                        if (!restoresTruth.containsAll(restoresShown)) {
+                            tally.wrong.add(where + ": recoveries " + restoresShown + " are not all there once all is checked, "
+                                    + restoresTruth);
+                        }
+                        if (recovery.pendingBuilds() != countsNow[3] + before) {
+                            tally.wrong.add(where + ": recovery alone notes " + recovery.pendingBuilds() + " pending, the walk gives "
+                                    + countsNow[3] + " and " + before + " before the period");
+                        }
+                        if (pending == 0 && !restoresShown.equals(restoresTruth)) {
+                            tally.wrong.add(where + ": nothing pending, yet recoveries " + restoresShown + " are not " + restoresTruth);
+                        }
+                        tally.restoresLeftOut += restoresTruth.size() - restoresShown.size();
                         tally.leadTimes += shown.size();
 
                         if (!shown.equals(rowsNow)) {
@@ -392,18 +548,18 @@ class PendingFiguresTest {
                             tally.wrong.add(where + ": counts " + java.util.Arrays.toString(counted) + ", the walk gives "
                                     + java.util.Arrays.toString(countsNow));
                         }
-                        if (pending != countsNow[2] + before) {
-                            tally.wrong.add(where + ": " + pending + " pending, the walk gives " + countsNow[2] + " and "
+                        if (pending != countsNow[3] + before) {
+                            tally.wrong.add(where + ": " + pending + " pending, the walk gives " + countsNow[3] + " and "
                                     + before + " before the period");
                         }
                         if (pending == 0 && (!shown.equals(truthRows) || counted[0] != countsTruth[0]
-                                || counted[1] != countsTruth[1])) {
+                                || counted[1] != countsTruth[1] || counted[2] != countsTruth[2])) {
                             tally.wrong.add(where + ": nothing pending, yet " + shown + " " + java.util.Arrays.toString(counted)
                                     + " is not " + truthRows + " " + java.util.Arrays.toString(countsTruth));
                         }
                         int left = truthRows.size() - (shown.size() - extra.size());
                         tally.leftOut += left;
-                        if (left > 0 && countsNow[2] == 0 && before > 0) {
+                        if (left > 0 && countsNow[3] == 0 && before > 0) {
                             tally.leftOutWithPendingOnlyBefore += left;
                         }
                     }
@@ -483,9 +639,9 @@ class PendingFiguresTest {
         return rows;
     }
 
-    /** Successful deployments, deployments and builds not checked yet in the period. */
+    /** Successful deployments, deployments, failed deployments and builds not checked yet in the period. */
     private static long[] counts(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from, long to) {
-        long[] counts = new long[3];
+        long[] counts = new long[4];
         for (Build b : builds) {
             if (b.start() < from || b.start() > to) {
                 continue;
@@ -493,9 +649,100 @@ class PendingFiguresTest {
             String d = deployed.get(ids.get(b.job() + "#" + b.number()));
             counts[0] += "SUCCESS".equals(d) ? 1 : 0;
             counts[1] += d != null && DEPLOYMENTS.contains(d) ? 1 : 0;
-            counts[2] += MetricsStore.PENDING.equals(d) ? 1 : 0;
+            counts[2] += "FAILURE".equals(d) ? 1 : 0;
+            counts[3] += MetricsStore.PENDING.equals(d) ? 1 : 0;
         }
         return counts;
+    }
+
+    /**
+     * The recoveries a walk of {@code builds}, a job's builds in the order they started, gives over
+     * its deployments: from the first failed deployment of a run, one still open as the period
+     * starts included, to the end of the next successful one, taken in the order they ended, the
+     * newest deciding. A recovery that ends after a build not checked yet, from the last successful
+     * deployment before the period, is left out, since that build may have been either. Such a
+     * build before the period counts as ending when the period starts, since it decides the
+     * failure still open then, unless {@code ownEnd}, the rule before, which kept its own end.
+     */
+    private static List<String> restores(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from,
+                                         long to) {
+        return restores(builds, deployed, ids, from, to, false);
+    }
+
+    private static List<String> restores(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from,
+                                         long to, boolean ownEnd) {
+        java.util.function.Function<Build, String> dep = b -> deployed.get(ids.get(b.job() + "#" + b.number()));
+        java.util.function.Function<Build, Long> end = b -> b.start() + b.duration();
+        List<Build> deployments = new ArrayList<>();
+        for (Build b : builds) {
+            String d = dep.apply(b);
+            if (d != null && DEPLOYMENTS.contains(d)) {
+                deployments.add(b);
+            }
+        }
+        Long failureStart = null;
+        for (Build f : deployments) {
+            if (f.start() < from && "FAILURE".equals(dep.apply(f))) {
+                boolean fixed = false;
+                for (Build s : deployments) {
+                    fixed |= "SUCCESS".equals(dep.apply(s)) && f.start() < s.start() && s.start() < from;
+                }
+                if (!fixed) {
+                    failureStart = failureStart == null ? f.start() : Math.min(failureStart, f.start());
+                }
+            }
+        }
+        Comparator<Build> oldestFirst = Comparator.comparingLong(Build::start).thenComparingInt(Build::number);
+        List<Build> window = new ArrayList<>();
+        for (Build b : deployments) {
+            if (b.start() >= from && b.start() <= to) {
+                window.add(b);
+            }
+        }
+        window.sort(Comparator.comparing(end).thenComparing(oldestFirst));
+        Build newestFailure = null;
+        Build newestSuccess = null;
+        List<long[]> rows = new ArrayList<>();
+        for (Build b : window) {
+            if ("FAILURE".equals(dep.apply(b))) {
+                if (newestSuccess != null && oldestFirst.compare(newestSuccess, b) > 0) {
+                    continue;
+                }
+                failureStart = failureStart == null ? b.start() : Math.min(failureStart, b.start());
+                if (newestFailure == null || oldestFirst.compare(b, newestFailure) > 0) {
+                    newestFailure = b;
+                }
+            } else if ("SUCCESS".equals(dep.apply(b))) {
+                if (newestSuccess == null || oldestFirst.compare(b, newestSuccess) > 0) {
+                    newestSuccess = b;
+                }
+                if (failureStart != null && (newestFailure == null || oldestFirst.compare(b, newestFailure) > 0)) {
+                    rows.add(new long[] {b.start(), end.apply(b), end.apply(b) - failureStart});
+                    failureStart = null;
+                    newestFailure = null;
+                }
+            }
+        }
+        long since = Long.MIN_VALUE;
+        for (Build b : builds) {
+            if (b.start() < from && "SUCCESS".equals(dep.apply(b))) {
+                since = Math.max(since, b.start());
+            }
+        }
+        long firstPendingEnd = Long.MAX_VALUE;
+        for (Build b : builds) {
+            if (b.start() >= since && b.start() <= to && MetricsStore.PENDING.equals(dep.apply(b))) {
+                firstPendingEnd = Math.min(firstPendingEnd, ownEnd || b.start() >= from ? end.apply(b) : Math.min(end.apply(b), from));
+            }
+        }
+        List<String> kept = new ArrayList<>();
+        for (long[] row : rows) {
+            if (row[1] < firstPendingEnd) {
+                kept.add(row[0] + ":" + row[2]);
+            }
+        }
+        kept.sort(null);
+        return kept;
     }
 
     /**

@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 /**
  * With Count Deployments From a Production Stage checked, a deployment is a build that ran a stage matching
  * Production Stage Pattern, or a build without stages whose job name matches. Deployment Frequency
- * and Change Lead Time follow deployments, and the rest of the figures stay on builds.
+ * and Change Lead Time follow deployments. DeploymentFailuresTest has Change Fail Rate and recovery.
  */
 @WithJenkins
 class ProductionStageDeploymentsTest {
@@ -108,8 +108,8 @@ class ProductionStageDeploymentsTest {
             assertEquals("5.0/day", overview.getJSONObject("deployment_frequency").getString("value"),
                     "three app-deploy builds and two app-scripted builds, with " + pattern);
             assertEquals(5.0, overview.getJSONObject("deployment_frequency").getDouble("raw_value"), 1e-9, pattern);
-            assertEquals("36.4%", overview.getJSONObject("change_failure_rate").getString("value"),
-                    "the fail rate stays on builds until it follows deployments too, with " + pattern);
+            assertEquals("44.4%", overview.getJSONObject("change_failure_rate").getString("value"),
+                    "4 failed deployments of 9, with " + pattern);
         }
     }
 

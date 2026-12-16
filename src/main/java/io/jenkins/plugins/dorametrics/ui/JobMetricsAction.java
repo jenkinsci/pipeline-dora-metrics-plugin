@@ -127,8 +127,8 @@ public class JobMetricsAction implements Action {
                 notAvailable("Change Lead Time"));
     }
 
-    public DoraMetric getMttr() {
-        return read(() -> perJobCalculator().meanTimeToRestore(thirtyDaysAgo(), now(), jobPattern()),
+    public DoraMetric getMedianTimeToRestore() {
+        return read(() -> perJobCalculator().medianTimeToRestore(thirtyDaysAgo(), now(), jobPattern()),
                 notAvailable("Failed Deployment Recovery Time"));
     }
 
@@ -176,7 +176,7 @@ public class JobMetricsAction implements Action {
         return getBuilds().stream().filter(BuildRecord::isFailure).count();
     }
 
-    private long now() { return System.currentTimeMillis(); }
+    private long now() { return RequestFigures.get().now; }
     private long thirtyDaysAgo() { return now() - (30L * 86400_000); }
 
     @Extension

@@ -45,7 +45,7 @@ class TimeToRestoreTest {
     }
 
     private DoraCalculator.DoraMetric mttr() {
-        return new DoraCalculator(store, config, Collections.emptySet()).meanTimeToRestore(from, to, ".*");
+        return new DoraCalculator(store, config, Collections.emptySet()).medianTimeToRestore(from, to, ".*");
     }
 
     @Test

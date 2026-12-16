@@ -7,8 +7,9 @@
 
         <j:set var="df" value="${it.deploymentFrequency}"/>
         <j:set var="leadTime" value="${it.leadTime}"/>
-        <j:set var="mttr" value="${it.mttr}"/>
+        <j:set var="mttr" value="${it.medianTimeToRestore}"/>
         <j:set var="cfr" value="${it.changeFailureRate}"/>
+        <j:set var="buildRate" value="${it.buildFailureRate}"/>
         <j:set var="pendingNote" value="${it.pendingNote}"/>
         <j:set var="slowestPipelines" value="${it.slowestPipelines}"/>
         <j:set var="mostFailingPipelines" value="${it.mostFailingPipelines}"/>
@@ -77,6 +78,9 @@
                         <div class="dora-card-value" id="kpi-cfr-value">${cfr.displayValue}</div>
                         <span class="dora-card-band" id="kpi-cfr-band" style="background-color: ${cfr.band.color}">${cfr.band.label}</span>
                         <canvas class="dora-sparkline" id="spark-cfr" role="img" aria-label="Change fail rate by day over the selected period"></canvas>
+                        <j:if test="${buildRate != null}">
+                            <div id="dora-build-failure-rate" class="dora-card-note">${buildRate.name}: <span id="kpi-bfr-value">${buildRate.displayValue}</span></div>
+                        </j:if>
                     </l:card>
                 </section>
             </div>

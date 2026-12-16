@@ -79,4 +79,10 @@ class ProductionStageWordingTest {
                 () -> assertTrue(readme.contains("A lead time after a build that is not checked yet is left out, since that build "
                         + "may have deployed the commits."), "README"));
     }
+
+    @Test
+    void readmeSaysARecoveryAfterABuildNotCheckedYetIsLeftOut() throws IOException {
+        assertTrue(readme().contains("A recovery after a build that is not checked yet is left out too, since that build may have "
+                + "started or ended a failure."), "README");
+    }
 }

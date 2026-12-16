@@ -19,8 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The queries that count production deployments search an index at every step, as the lead time
- * query does, so a period costs what its builds cost and not what the whole store holds.
+ * The queries that count production deployments, and the one that finds failed deployments still
+ * open, search an index at every step, as the lead time query does, so a period costs what its
+ * builds cost and not what the whole store holds.
  */
 class ProductionStagePlanTest {
 
@@ -51,7 +52,7 @@ class ProductionStagePlanTest {
 
     private static void searchesOnly(List<String> plan, String which) {
         for (String line : plan) {
-            assertFalse(line.matches("SCAN (builds|b|s|c|commits|stages|stg|stg_any|jb|js|stg_ok)\\b.*"), "a whole table is read, " + which);
+            assertFalse(line.matches("SCAN (builds|b|s|f|c|commits|stages|stg|stg_any|jb|js|stg_ok)\\b.*"), "a whole table is read, " + which);
             assertFalse(line.contains("idx_builds_result"), which);
         }
     }
@@ -101,6 +102,17 @@ class ProductionStagePlanTest {
                         readsStagesByBuild(deployments, mark, which + deployments);
 
                         for (boolean byName : new boolean[] {false, true}) {
+                            List<String> open = plan(MetricsStore.failureStreaksOpenAtSql(byName, flag, scope, branch, mark));
+                            String openWhich = which + "byName=" + byName + " open failures: " + open;
+                            searchesOnly(open, openWhich);
+                            assertTrue(open.contains(byName
+                                    ? "SEARCH builds USING INDEX idx_builds_job_time (job_name=? AND timestamp>? AND timestamp<?)"
+                                    : "SEARCH builds USING INDEX idx_builds_timestamp (timestamp>? AND timestamp<?)"), openWhich);
+                            assertTrue(open.contains("SEARCH s USING INDEX idx_builds_job_time (job_name=? AND timestamp<?)"), openWhich);
+                            assertTrue(open.contains("SEARCH f USING INDEX idx_builds_job_time (job_name=? AND timestamp>? AND timestamp<?)"),
+                                    openWhich);
+                            readsStagesByBuild(open, mark, openWhich);
+
                             List<String> lead = plan(MetricsStore.leadTimesSql(byName, flag, scope, branch, mark));
                             String leadWhich = which + "byName=" + byName + ": " + lead;
                             searchesOnly(lead, leadWhich);
@@ -136,5 +148,22 @@ class ProductionStagePlanTest {
         // what LIMIT -1 is there for: without it SQLite copies the result into each use
         assertFalse(keepsTheSubquery(plan(count.replace(" LIMIT -1)", ")"))), "the count without LIMIT -1 is flattened");
         assertFalse(keepsTheSubquery(plan(list.replace(" LIMIT -1)", ")"))), "the list without LIMIT -1 is flattened");
+    }
+
+    /**
+     * Whether the plan works the subquery of the outer query out on its own. The open failure query
+     * also runs its jobs CTE as a co-routine, so only the subquery's own counts here.
+     */
+    private static boolean keepsTheOuterSubquery(List<String> plan) {
+        return plan.stream().anyMatch(l -> l.matches("(CO-ROUTINE|MATERIALIZE) \\(subquery-\\d+\\)"));
+    }
+
+    @Test
+    void theOpenFailuresWorkEachBuildsResultOutOnce() throws SQLException {
+        String open = MetricsStore.failureStreaksOpenAtSql(false, false, JobScope.excluding(Set.of()), null,
+                new MetricsStore.StageMarks(false, 0));
+        List<String> plan = plan(open);
+        assertTrue(keepsTheOuterSubquery(plan), "each build's result is worked out once, not once for each column: " + plan);
+        assertFalse(keepsTheOuterSubquery(plan(open.replace(" LIMIT -1)", ")"))), "without LIMIT -1 it is flattened");
     }
 }
