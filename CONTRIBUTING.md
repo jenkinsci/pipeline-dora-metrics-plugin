@@ -30,6 +30,12 @@ machine most take under ten seconds and some take up to a minute. The full suite
 takes about fifteen minutes with `-DforkCount=4`, and longer on the default
 single fork. Reports land in `target/surefire-reports/`.
 
+## Good first contributions
+
+Issues labelled [good first issue](https://github.com/jenkinsci/pipeline-dora-metrics-plugin/labels/good%20first%20issue)
+are a good place to start. A question in the issue is welcome before you write any code.
+Say in the issue that you are taking it before you start.
+
 ## What a pull request needs
 
 - One topic per PR, from a branch on your fork.
@@ -38,7 +44,7 @@ single fork. Reports land in `target/surefire-reports/`.
 - Documentation in the same PR when the change is visible to users: the
   README bullet for an option, and a fresh `docs/configuration.png` when the
   settings page changes.
-- Exactly one label. The label writes the release notes:
+- Exactly one label, which the maintainer sets. The label writes the release notes:
   `enhancement` or `bug` for changes users should get a release for;
   `documentation`, `maintenance` or `tests` for changes they should not.
 - A description that says what changed, why, and how you verified it,
