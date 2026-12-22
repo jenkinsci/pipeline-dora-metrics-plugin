@@ -68,7 +68,7 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 **Dashboard**
 - Charts of successful and failed builds by day, and of average build duration in seconds, minutes or hours, whichever suits the slowest day in view
 - A sparkline of each DORA metric, day by day, on its card
-- Date range picker (7d / 30d / 90d / 180d / 1y / custom dates up to today). The cards, charts, rankings, stage tables and the CSV link all follow it. The date fields start 30 days before today, so **Apply** without a change covers 31 days, one more than 30d
+- Date range picker (7d / 30d / 90d / 180d / 1y / custom dates up to today). The cards, charts, rankings, stage tables and the CSV link all follow it. The date fields start 29 days before today, so **Apply** without a change covers 30 days, matching the 30d preset
 - Days are counted in the browser's time zone. When Jenkins does not know that zone, they are counted in Jenkins' zone and the page says so
 - Collapsible sections that also work from the keyboard
 - Job drill-down links (click any pipeline to see its per-job metrics)

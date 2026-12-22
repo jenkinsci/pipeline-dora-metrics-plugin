@@ -283,6 +283,17 @@ class DoraDashboardActionTest {
         assertEquals("Average Build Duration", title.getTextContent().trim());
     }
 
+    @Test
+    void defaultDateRangeCoversThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+        HtmlPage page = wc.goTo("dora-metrics");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "String(daysSince(document.getElementById('dora-from').value))"));
+    }
+
     /** The page script, run in the page: the unit it picks and the durations it speaks, as the rankings print them. */
     @Test
     void durationChartScriptPicksItsUnitAndSpeaksLikeTheRankings() throws Exception {
