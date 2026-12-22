@@ -550,7 +550,12 @@ function createSparkline(id, data, color) {
     var toEl = document.getElementById('dora-to');
     var fromEl = document.getElementById('dora-from');
     if (toEl) { toEl.value = localDate(today); toEl.max = localDate(today); }
-    if (fromEl) { fromEl.value = localDate(new Date(today.getTime() - 30 * 86400000)); fromEl.max = localDate(today); }
+    if (fromEl) {
+        var start = new Date(today);
+        start.setDate(start.getDate() - 29);
+        fromEl.value = localDate(start);
+        fromEl.max = localDate(today);
+    }
 
     ['rank-slowest', 'rank-failing', 'rank-improved', 'rank-flakiest', 'stage-slowest', 'stage-failing'].forEach(function(id) {
         var tbody = document.getElementById(id);
