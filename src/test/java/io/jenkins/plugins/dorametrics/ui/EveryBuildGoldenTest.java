@@ -130,7 +130,8 @@ class EveryBuildGoldenTest {
         read.put("trends", datesAsOffsets(api(wc, "dora-api/trends?days=30&tz=UTC")));
         for (FreeStyleProject job : jobs) {
             read.put("trends " + job.getName(), datesAsOffsets(api(wc, "dora-api/trends?days=30&tz=UTC&job=" + job.getName())));
-            read.put("job tab " + job.getName(), jobTab(job.getAction(JobMetricsAction.class)));
+            // inside a request, as the page reads it, so all its figures share one clock
+            read.put("job tab " + job.getName(), j.executeOnServer(() -> jobTab(job.getAction(JobMetricsAction.class))));
         }
         return read;
     }
