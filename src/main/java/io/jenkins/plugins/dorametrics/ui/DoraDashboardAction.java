@@ -267,6 +267,12 @@ public class DoraDashboardAction implements RootAction {
         return DoraGlobalConfiguration.DEFAULT_STAGE_PATTERN.equals(getProductionStagePattern());
     }
 
+    /** Whether the dashboard is still waiting for its first build history import. */
+    public boolean isHistoryImportPending() {
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        return config != null && !config.isHistoryImportDone();
+    }
+
     /** How many days of builds are kept, so the page can say when a period reaches past it. */
     public int getRetentionDays() {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();

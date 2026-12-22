@@ -44,6 +44,12 @@
                 </div>
             </l:app-bar>
             <div id="dora-range-note" class="dora-range-note" role="status"></div>
+            <j:if test="${storeProblem == null and it.historyImportPending}">
+                <div id="dora-history-notice" class="dora-range-note" role="status">
+                    Earlier builds are missing from these metrics until the first import runs a few minutes after startup.
+                    <j:if test="${it.canImport}">Choose <strong>Import history</strong> to start it now.</j:if>
+                </div>
+            </j:if>
             <div id="dora-load-error" class="dora-range-note dora-load-error" role="alert"></div>
             <j:if test="${storeProblem != null}">
                 <div id="dora-store-error" class="jenkins-alert jenkins-alert-danger" role="alert">${storeProblem}</div>
