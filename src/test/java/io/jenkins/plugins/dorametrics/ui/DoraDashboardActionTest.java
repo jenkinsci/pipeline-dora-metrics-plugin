@@ -42,10 +42,7 @@ class DoraDashboardActionTest {
         assertNotNull(action.getIconFileName());
     }
 
-    /**
-     * Nothing to rate, so every metric is N/A, and not because a read or a
-     * calculation failed.
-     */
+    /** Nothing to rate, so every metric is N/A, and not because a read or a calculation failed. */
     @Test
     void anEmptyStoreGivesNotAvailableForEveryMetric() {
         try (LogRecorder failures = failures()) {
@@ -77,10 +74,8 @@ class DoraDashboardActionTest {
     }
 
     /**
-     * DORA's names, under DORA's two groups: Throughput over the first three cards
-     * and
-     * Instability over the last. Each group is a region named by its heading, an h2
-     * under the
+     * DORA's names, under DORA's two groups: Throughput over the first three cards and
+     * Instability over the last. Each group is a region named by its heading, an h2 under the
      * app bar's h1, and each sparkline is named after its card.
      */
     @Test
@@ -99,10 +94,7 @@ class DoraDashboardActionTest {
                 "Change fail rate by day over the selected period"), sparklines);
     }
 
-    /**
-     * Nothing to rank, so every ranking is empty, and not because a read or a
-     * ranking failed.
-     */
+    /** Nothing to rank, so every ranking is empty, and not because a read or a ranking failed. */
     @Test
     void anEmptyStoreGivesEmptyRankings() {
         try (LogRecorder failures = failures()) {
@@ -118,12 +110,9 @@ class DoraDashboardActionTest {
     }
 
     /**
-     * Warnings from the dashboard, for a metric or ranking it could not work out,
-     * and from the
-     * store, for a read that failed. The page shows both like an empty store, so
-     * only these tell
-     * them apart. The store is opened first, so its warning about a network
-     * filesystem is left out.
+     * Warnings from the dashboard, for a metric or ranking it could not work out, and from the
+     * store, for a read that failed. The page shows both like an empty store, so only these tell
+     * them apart. The store is opened first, so its warning about a network filesystem is left out.
      */
     private static LogRecorder failures() {
         MetricsStore.getInstance();
@@ -197,7 +186,7 @@ class DoraDashboardActionTest {
     void kpiCardsExposeIdsForDateRangeRefresh() throws Exception {
         HtmlPage page = noJsClient().goTo("dora-metrics");
         String html = page.getWebResponse().getContentAsString();
-        for (String slug : new String[] { "df", "lt", "mttr", "cfr" }) {
+        for (String slug : new String[] {"df", "lt", "mttr", "cfr"}) {
             assertTrue(html.contains("id=\"kpi-" + slug + "-value\""),
                     "KPI value element id=kpi-" + slug + "-value must exist so the "
                             + "date-range handler can refresh it");
@@ -222,8 +211,7 @@ class DoraDashboardActionTest {
     @Test
     void dashboardHasAppBar() throws Exception {
         HtmlPage page = noJsClient().goTo("dora-metrics");
-        // l:app-bar renders with id="view-message" or class containing
-        // "jenkins-app-bar"
+        // l:app-bar renders with id="view-message" or class containing "jenkins-app-bar"
         List<DomElement> appBars = page.getByXPath("//*[contains(@class, 'jenkins-app-bar')]");
         assertFalse(appBars.isEmpty(), "Dashboard should have an app bar");
     }
@@ -243,10 +231,7 @@ class DoraDashboardActionTest {
         assertEquals(4, tertiaryBtns.size(), "Four date buttons should be tertiary");
     }
 
-    /**
-     * The chart picks its unit from the durations and names it on its axis, so the
-     * title names none.
-     */
+    /** The chart picks its unit from the durations and names it on its axis, so the title names none. */
     @Test
     void durationCardLeavesTheUnitToTheChart() throws Exception {
         HtmlPage page = noJsClient().goTo("dora-metrics");
@@ -267,15 +252,11 @@ class DoraDashboardActionTest {
                 "String(daysSince(document.getElementById('dora-from').value))"));
     }
 
-    /**
-     * The page script, run in the page: the unit it picks and the durations it
-     * speaks, as the rankings print them.
-     */
+    /** The page script, run in the page: the unit it picks and the durations it speaks, as the rankings print them. */
     @Test
     void durationChartScriptPicksItsUnitAndSpeaksLikeTheRankings() throws Exception {
         WebClient wc = j.createWebClient();
-        // HtmlUnit cannot parse Chart.js, so its error is let through and the chart is
-        // stubbed below
+        // HtmlUnit cannot parse Chart.js, so its error is let through and the chart is stubbed below
         wc.getOptions().setThrowExceptionOnScriptError(false);
         HtmlPage page = wc.goTo("dora-metrics");
         wc.waitForBackgroundJavaScript(10_000);
@@ -313,8 +294,7 @@ class DoraDashboardActionTest {
                 + "|Average build duration by day over the selected period, 1 minute 23 seconds over all 1 build",
                 js(page, "renderStub([{ date: '2026-03-10', total_builds: 1, avg_duration_ms: 83795, avg_duration: '1m 23s' },"
                         + " { date: '2026-03-11', total_builds: 0, avg_duration_ms: null, avg_duration: null }], { dataIndex: 0 })"));
-        // an older server sends no text, and a mean of 59999.5 ms is cut to 59 s as the
-        // rankings cut it
+        // an older server sends no text, and a mean of 59999.5 ms is cut to 59 s as the rankings cut it
         assertEquals("Avg Duration|Seconds|59.9995|Avg Duration: 59.9995 s"
                 + "|Average build duration by day over the selected period, 59 seconds over all 2 builds",
                 js(page, "renderStub([{ date: '2026-03-10', total_builds: 2, avg_duration_ms: 59999.5 }],"
@@ -379,5 +359,4 @@ class DoraDashboardActionTest {
                     "Each toggle section should have a chevron: " + toggle.getTextContent().trim());
         }
     }
-
 }
