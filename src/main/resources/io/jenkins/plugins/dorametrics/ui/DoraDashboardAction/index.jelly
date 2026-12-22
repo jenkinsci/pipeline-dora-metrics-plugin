@@ -86,7 +86,15 @@
             </div>
             <j:set var="stagePattern" value="${it.productionStagePattern}"/>
             <j:if test="${stagePattern != null}">
-                <div id="dora-deployments-from" class="dora-deployments-from" data-pending-one="${it.pendingOne}" data-pending-many="${it.pendingMany}">Deployments: builds that ran a stage matching <code>${stagePattern}</code>. A job that never recorded a stage counts when its name matches.</div>
+                <div id="dora-deployments-from" class="dora-deployments-from" data-pending-one="${it.pendingOne}" data-pending-many="${it.pendingMany}">
+                    Deployments: builds that ran a stage matching <j:choose><j:when test="${it.defaultStagePattern}">the default Production Stage Pattern</j:when><j:otherwise><code>${stagePattern}</code></j:otherwise></j:choose>. A job that never recorded a stage counts when its name matches.
+                    <j:if test="${it.defaultStagePattern}">
+                        <details>
+                            <summary>Show the default pattern</summary>
+                            <code>${stagePattern}</code>
+                        </details>
+                    </j:if>
+                </div>
                 <j:if test="${pendingNote != null}">
                     <div id="dora-names-pending" class="dora-deployments-from" role="status">${pendingNote}</div>
                 </j:if>

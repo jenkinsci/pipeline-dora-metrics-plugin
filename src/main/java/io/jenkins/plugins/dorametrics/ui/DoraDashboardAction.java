@@ -262,6 +262,10 @@ public class DoraDashboardAction implements RootAction {
         return RequestFigures.get().stagePattern;
     }
 
+    public boolean isDefaultStagePattern() {
+        return DoraGlobalConfiguration.DEFAULT_STAGE_PATTERN.equals(getProductionStagePattern());
+    }
+
     /** How many days of builds are kept, so the page can say when a period reaches past it. */
     public int getRetentionDays() {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
