@@ -8,7 +8,7 @@ A Jenkins plugin that works out the four DORA metrics and other pipeline metrics
 
 1. Install **Pipeline DORA Metrics** from **Manage Jenkins > Plugins**. It needs Jenkins 2.541.3 or newer. Restart Jenkins after an update.
 2. Open the dashboard from **DORA Metrics** under **Status Information** on the **Manage Jenkins** page, or at `/dora-metrics/` under your Jenkins URL. Every tracked job also gets a **DORA Metrics** tab.
-3. Builds already on disk are imported about five minutes after the plugin first starts. Until then the figures cover only builds that finished after the install, and the four metric cards show N/A while there are none. An administrator can start the import at once with **Import history** on the dashboard.
+3. Builds already on disk are imported about five minutes after the plugin first starts. Until then the figures cover only builds that finished after the install, and the four metric cards show N/A while there are none. A notice below the date controls explains the delay until the first import finishes. An administrator can start the import at once with **Import history** on the dashboard.
 4. Choose what counts as a deployment under **Manage Jenkins > System > Pipeline DORA Metrics**. By default every successful build of every job counts. Narrow it with the job and branch patterns, or check **Count Deployments From a Production Stage** and set its **Production Stage Pattern** when CI and deploys run in the same jobs.
 5. The import reaches back **Build History Import (days)**, 30 by default. To see further back, raise it and run **Import history**.
 

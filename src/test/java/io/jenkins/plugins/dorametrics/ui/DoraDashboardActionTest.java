@@ -8,8 +8,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.jvnet.hudson.test.LogRecorder;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.JenkinsRule.WebClient;
+import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraBand;
 import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraMetric;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
@@ -174,6 +176,46 @@ class DoraDashboardActionTest {
         HtmlPage page = noJsClient().goTo("dora-metrics");
         assertNotNull(page, "Dashboard page should load");
         assertEquals(200, page.getWebResponse().getStatusCode());
+    }
+
+    @Test
+    void historyNoticeDisappearsAfterTheFirstImport() throws Exception {
+        WebClient client = noJsClient();
+        HtmlPage page = client.goTo("dora-metrics/");
+        DomElement notice = page.getElementById("dora-history-notice");
+        assertNotNull(notice);
+        assertEquals("status", notice.getAttribute("role"));
+        assertTrue(notice.asNormalizedText().contains("a few minutes"));
+        assertTrue(notice.asNormalizedText().contains("Import history"));
+
+        DoraGlobalConfiguration.get().markHistoryImportDone();
+        HtmlPage imported = client.goTo("dora-metrics/");
+        assertNull(imported.getElementById("dora-history-notice"));
+    }
+
+    @Test
+    void readersSeeTheNoticeWithoutTheAdminInstruction() throws Exception {
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ).everywhere().to("viewer"));
+        HtmlPage page = noJsClient().login("viewer").goTo("dora-metrics/");
+        DomElement notice = page.getElementById("dora-history-notice");
+        assertNotNull(notice);
+        assertTrue(notice.asNormalizedText().contains("a few minutes"));
+        assertFalse(notice.asNormalizedText().contains("Import history"));
+    }
+
+    @Test
+    void storeErrorSuppressesTheHistoryNotice() throws Exception {
+        Path db = MetricsStore.getInstance().getDatabaseFile().toPath();
+        Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
+        try {
+            HtmlPage page = noJsClient().goTo("dora-metrics/");
+            assertNotNull(page.getElementById("dora-store-error"));
+            assertNull(page.getElementById("dora-history-notice"));
+        } finally {
+            Files.move(moved, db);
+        }
     }
 
     /**
