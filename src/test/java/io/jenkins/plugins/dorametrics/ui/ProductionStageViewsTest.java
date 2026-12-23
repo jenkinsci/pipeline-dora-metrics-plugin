@@ -202,6 +202,7 @@ class ProductionStageViewsTest {
         HtmlPage page = dashboard();
         assertEquals(LINE + DEFAULT_PATTERN + LINE_END, lineText(page));
         DomElement line = line(page);
+        assertNull(line.querySelector("details"), "a custom pattern stays visible");
         DomElement cards = page.querySelector("[data-dora-part=cards]");
         assertEquals(line, cards.getNextElementSibling(), "the line sits under the cards");
     }
@@ -355,7 +356,13 @@ class ProductionStageViewsTest {
         ProbeBuilds.classifyNow(store);
         HtmlPage page = browser().login("admin").goTo("dora-metrics/");
         assertEquals(200, page.getWebResponse().getStatusCode());
-        assertEquals(LINE + DoraGlobalConfiguration.DEFAULT_STAGE_PATTERN + LINE_END, lineText(page), "the line shows the default in use");
+        assertTrue(lineText(page).startsWith(LINE + "the default Production Stage Pattern" + LINE_END), lineText(page));
+        DomElement details = line(page).querySelector("details");
+        assertNotNull(details);
+        assertFalse(details.hasAttribute("open"));
+        assertNotNull(details.querySelector("summary"));
+        DomElement pattern = details.querySelector("code");
+        assertEquals(DoraGlobalConfiguration.DEFAULT_STAGE_PATTERN, pattern.getTextContent());
         assertEquals("1.2/week", page.getElementById("kpi-df-value").asNormalizedText(), "five deploys in 30 days");
 
         JSONObject rest = overview(as("admin"));
