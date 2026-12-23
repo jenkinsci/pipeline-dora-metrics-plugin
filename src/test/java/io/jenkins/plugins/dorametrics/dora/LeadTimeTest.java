@@ -2,11 +2,14 @@ package io.jenkins.plugins.dorametrics.dora;
 
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.TestStores;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.nio.file.Path;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,23 +19,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * build that failed is not in the changelog of the build that finally deployed it. Its lead
  * time runs until that deployment all the same.
  */
-@WithJenkins
+
 class LeadTimeTest {
 
-    private static final long MIN = 60_000L;
+    @TempDir
+    Path dir;
 
-    private JenkinsRule j;
+    private static final long MIN = 60_000L;
 
     private MetricsStore store;
     private DoraGlobalConfiguration config;
     private long t0;
 
     @BeforeEach
-    void setUp(JenkinsRule rule) {
-        j = rule;
-        MetricsStore.setInstance(null);
-        store = MetricsStore.getInstance();
-        config = DoraGlobalConfiguration.get();
+    void setUp() {
+        store = TestStores.at(dir);
         t0 = System.currentTimeMillis() - 12 * 60 * MIN;
     }
 
@@ -88,7 +89,9 @@ class LeadTimeTest {
     }
 
     @Test
-    void aFailureOnAnotherBranchIsNotPartOfAProductionDeployment() {
+    @WithJenkins
+    void aFailureOnAnotherBranchIsNotPartOfAProductionDeployment(JenkinsRule rule) {
+        config = DoraGlobalConfiguration.get();
         config.setTrackAllBranches(false);
         config.setProductionBranchPattern("main");
         long feature = build("app", 1, t0 + 10 * MIN, MIN, "FAILURE", "feature-x");

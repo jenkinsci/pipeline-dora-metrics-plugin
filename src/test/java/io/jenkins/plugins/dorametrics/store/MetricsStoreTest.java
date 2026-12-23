@@ -1,31 +1,29 @@
 package io.jenkins.plugins.dorametrics.store;
 
+import java.nio.file.Path;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.jvnet.hudson.test.JenkinsRule;
-import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 
-@WithJenkins
+
 class MetricsStoreTest {
 
-    private JenkinsRule j;
+    @TempDir
+    Path dir;
 
     private MetricsStore store;
 
     @BeforeEach
-    void setUp(JenkinsRule rule) {
-        j = rule;
-        // Reset singleton so it re-initializes with current JenkinsRule's JENKINS_HOME
-        MetricsStore.setInstance(null);
-        store = MetricsStore.getInstance();
+    void setUp() {
+        store = TestStores.at(dir);
     }
 
     @Test
