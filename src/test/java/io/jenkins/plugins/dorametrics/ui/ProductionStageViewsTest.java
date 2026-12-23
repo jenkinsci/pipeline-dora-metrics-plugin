@@ -665,6 +665,7 @@ class ProductionStageViewsTest {
             assertNotNull(page.getElementById("dora-store-error"), page.asXml());
             assertEquals("N/A", page.getElementById("kpi-cfr-value").asNormalizedText());
             assertEquals(BUILD_RATE + "N/A", buildRateText(page));
+            assertEquals(BUILD_RATE + "N/A", buildRateText(tabNow("app-deploy")));
         } finally {
             Files.move(db.resolveSibling("metrics.db.moved"), db);
         }
@@ -687,5 +688,20 @@ class ProductionStageViewsTest {
                     + "were unstable or failed, so it equals change_failure_rate under every_build. It is not rated, so "
                     + "its band is N/A, and its raw_value is null when no build finished."), overview);
         }
+    }
+
+    @Test
+    void theJobTabShowsItsBuildFailureRateInStageMode() throws Exception {
+        ProbeBuilds.record(store, System.currentTimeMillis() - HOUR);
+        assertNull(buildRate(tab("app-pr-skip")));
+
+        stageMode(DEFAULT_PATTERN);
+        HtmlPage page = tab("app-pr-skip");
+        DomNode card = page.getFirstByXPath("//div[@class='jenkins-card'][div[@class='jenkins-card__title' and "
+                + "normalize-space()='Change Fail Rate']]");
+        assertNotNull(card, page.asXml());
+        assertEquals("N/A", ((DomNode) card.querySelector(".dora-card-value")).asNormalizedText());
+        assertEquals(BUILD_RATE + "0.0%", buildRateText(page));
+        assertTrue(card.isAncestorOf(buildRate(page)));
     }
 }

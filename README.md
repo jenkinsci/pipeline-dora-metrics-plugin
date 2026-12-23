@@ -74,6 +74,7 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 - Job drill-down links (click any pipeline to see its per-job metrics)
 - CSV download from the dashboard, CSV or JSON from `/dora-api/export`
 - Permission-aware: users only see jobs they have access to
+- With **Count Deployments From a Production Stage** checked, the job's Build Failure Rate under its Change Fail Rate card
 
 **Configuration**
 
