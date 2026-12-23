@@ -2,7 +2,7 @@
 
 A Jenkins plugin that works out the four DORA metrics and other pipeline metrics from the builds Jenkins already runs. It ranks pipelines and stages by failure rate and duration, so failing pipelines and slow stages are easy to find, and charts successful and failed builds by day. Everything stays in a SQLite file in `JENKINS_HOME`, with a REST API and CSV export on top. No external infrastructure required.
 
-![The DORA Metrics dashboard for the last 30 days. Four cards grouped under Throughput and Instability show each metric with its band and a sparkline, with the Build Failure Rate under Change Fail Rate. A line under the cards gives the pattern that decides which builds are deployments, above a chart of successful and failed builds by day and a chart of average build duration](docs/dora-dashboard.png)
+![The DORA Metrics dashboard for the last 30 days. Four cards grouped under Throughput and Instability show each metric with its band and a sparkline, with the Build Failure Rate under Change Fail Rate. A line under the cards says that the default Production Stage Pattern decides which builds are deployments, above a chart of successful and failed builds by day and a chart of average build duration](docs/dora-dashboard.png)
 
 ## Getting started
 
