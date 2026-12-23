@@ -262,6 +262,11 @@ public class DoraDashboardAction implements RootAction {
         return RequestFigures.get().stagePattern;
     }
 
+    /** Whether the dashboard should name the default pattern and show its regex on demand. */
+    public boolean isDefaultStagePattern() {
+        return DoraGlobalConfiguration.DEFAULT_STAGE_PATTERN.equals(getProductionStagePattern());
+    }
+
     /** Whether the dashboard is still waiting for its first build history import. */
     public boolean isHistoryImportPending() {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
