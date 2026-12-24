@@ -64,6 +64,7 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 
 - A DORA Metrics tab on every job the settings track, for the last 30 days, or the days **Data Retention (days)** keeps when that is fewer
 - Stage breakdown with duration and run counts
+- With **Count Deployments From a Production Stage** checked, the job's Build Failure Rate under its Change Fail Rate card
 
 **Dashboard**
 - Charts of successful and failed builds by day, and of average build duration in seconds, minutes or hours, whichever suits the slowest day in view
@@ -74,7 +75,6 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 - Job drill-down links (click any pipeline to see its per-job metrics)
 - CSV download from the dashboard, CSV or JSON from `/dora-api/export`
 - Permission-aware: users only see jobs they have access to
-- With **Count Deployments From a Production Stage** checked, the job's Build Failure Rate under its Change Fail Rate card
 
 **Configuration**
 
