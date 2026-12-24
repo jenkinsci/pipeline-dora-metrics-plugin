@@ -18,12 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Time to restore runs from the first failure until the build that fixed it finished, and a
  * failure that started before the window still counts when it is fixed inside it.
  */
-
 class TimeToRestoreTest {
 
     private static final long MIN = 60_000L;
     private static final long HOUR = 60 * MIN;
-
 
     private MetricsStore store;
     private DoraGlobalConfiguration config;

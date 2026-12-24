@@ -1,13 +1,10 @@
 package io.jenkins.plugins.dorametrics.dora;
 
-
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.TestStores;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-
-
 
 import java.nio.file.Path;
 import java.util.Collections;
@@ -18,12 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Change failure rate is failed deployments over deployments. A build that was aborted or
  * never built did not deploy anything, so it must not count toward either.
  */
-
 class ChangeFailureRateTest {
 
     @TempDir
     Path dir;
-
 
     private MetricsStore store;
     private long now;

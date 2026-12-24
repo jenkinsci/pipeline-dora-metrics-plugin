@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * build that failed is not in the changelog of the build that finally deployed it. Its lead
  * time runs until that deployment all the same.
  */
-
 class LeadTimeTest {
 
     @TempDir
