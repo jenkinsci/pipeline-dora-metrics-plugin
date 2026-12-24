@@ -51,6 +51,7 @@ function setDays(days, btn) {
     highlightDateButton(btn);
     document.getElementById('dora-from').value = '';
     document.getElementById('dora-to').value = '';
+    updateRangeUrl();
     loadAll();
 }
 
@@ -73,6 +74,7 @@ function applyCustomDate() {
     toEl.value = to;
     currentRange = { from: from, to: to };
     highlightDateButton(null);
+    updateRangeUrl();
     loadAll();
 }
 
@@ -81,6 +83,58 @@ function rangeQuery(range) {
         ? 'from=' + encodeURIComponent(range.from) + '&to=' + encodeURIComponent(range.to)
         : 'days=' + range.days;
     return viewerTz ? q + '&tz=' + encodeURIComponent(viewerTz) : q;
+}
+function updateRangeUrl() {
+    var query = rangeQuery(currentRange);
+    var url = window.location.pathname + '?' + query + window.location.hash;
+    window.history.replaceState(null, '', url);
+}
+function restoreRangeFromUrl() {
+    var params = new URLSearchParams(window.location.search);
+    var days = params.get('days');
+    var from = params.get('from');
+    var to = params.get('to');
+
+    if (days !== null) {
+        var buttons = document.querySelectorAll('.dora-date-btn[data-days]');
+        var selectedButton = Array.from(buttons).find(function(btn) {
+            return btn.getAttribute('data-days') === days;
+        });
+
+        if (selectedButton) {
+            currentRange = { days: Number(days) };
+            highlightDateButton(selectedButton);
+            return Number(days) !== 30;
+        }
+    }
+
+    if (from && to) {
+        var validDate = /^\d{4}-\d{2}-\d{2}$/;
+        var start = new Date(from + 'T00:00:00');
+        var end = new Date(to + 'T00:00:00');
+
+        if (
+            validDate.test(from) &&
+            validDate.test(to) &&
+            !isNaN(start.getTime()) &&
+            !isNaN(end.getTime()) &&
+            start.getFullYear() + '-' +
+                String(start.getMonth() + 1).padStart(2, '0') + '-' +
+                String(start.getDate()).padStart(2, '0') === from &&
+            end.getFullYear() + '-' +
+                String(end.getMonth() + 1).padStart(2, '0') + '-' +
+                String(end.getDate()).padStart(2, '0') === to &&
+            from <= to
+        ) {
+            currentRange = { from: from, to: to };
+            document.getElementById('dora-from').value = from;
+            document.getElementById('dora-to').value = to;
+            highlightDateButton(null);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function getBaseUrl() {
@@ -581,7 +635,13 @@ function createSparkline(id, data, color) {
         tag.textContent = deletedLabel(tag.getAttribute('data-deleted-at'));
     });
 
-    loadAll(true);
+    var restoredFromUrl = restoreRangeFromUrl();
+
+    if (restoredFromUrl) {
+        loadAll();
+    } else {
+        loadAll(true);
+    }
 })();
 
 // sessionStorage can be unavailable or throw, so never let it break the page.

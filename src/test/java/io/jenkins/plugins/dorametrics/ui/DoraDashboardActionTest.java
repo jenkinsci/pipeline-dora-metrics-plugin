@@ -203,11 +203,15 @@ class DoraDashboardActionTest {
         assertNotNull(notice);
         assertTrue(notice.asNormalizedText().contains("a few minutes"));
         assertFalse(notice.asNormalizedText().contains("Import history"));
-    }
-
+        }
     @Test
     void storeErrorSuppressesTheHistoryNotice() throws Exception {
-        Path db = MetricsStore.getInstance().getDatabaseFile().toPath();
+        MetricsStore store = MetricsStore.getInstance();
+        Path db = store.getDatabaseFile().toPath();
+
+        // Close the shared database connection before moving the file.
+        store.close();
+
         Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
         try {
             HtmlPage page = noJsClient().goTo("dora-metrics/");
@@ -217,6 +221,7 @@ class DoraDashboardActionTest {
             Files.move(moved, db);
         }
     }
+
 
     /**
      * The KPI cards are rendered server-side, and dora-dashboard.js refreshes them
