@@ -699,16 +699,21 @@ class ProductionStageViewsTest {
 
     @Test
     void theJobTabShowsItsBuildFailureRateInStageMode() throws Exception {
-        ProbeBuilds.record(store, System.currentTimeMillis() - HOUR);
-        assertNull(buildRate(tab("app-pr-skip")));
+        long now = System.currentTimeMillis();
+        ProbeBuilds.record(store, now - HOUR);
+        // a failed build that runs no deploy stage: it deploys nothing, so only the build failure rate moves
+        ProbeBuilds.build(store, "app-pr-skip", 3, now - HOUR / 2, "FAILURE", "Build=FAILURE");
+
+        assertNull(buildRate(tab("app-pr-skip")), "the default mode shows no extra line");
 
         stageMode(DEFAULT_PATTERN);
         HtmlPage page = tab("app-pr-skip");
         DomNode card = page.getFirstByXPath("//div[@class='jenkins-card'][div[@class='jenkins-card__title' and "
                 + "normalize-space()='Change Fail Rate']]");
         assertNotNull(card, page.asXml());
-        assertEquals("N/A", ((DomNode) card.querySelector(".dora-card-value")).asNormalizedText());
-        assertEquals(BUILD_RATE + "0.0%", buildRateText(page));
-        assertTrue(card.isAncestorOf(buildRate(page)));
+        assertEquals("N/A", ((DomNode) card.querySelector(".dora-card-value")).asNormalizedText(),
+                "the job deploys nothing");
+        assertEquals(BUILD_RATE + "33.3%", buildRateText(page), "1 of its 3 finished builds failed");
+        assertTrue(card.isAncestorOf(buildRate(page)), "the line is read with the failure card");
     }
 }
