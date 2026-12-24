@@ -17,8 +17,8 @@ public final class StoreUnavailableException extends IllegalStateException {
     }
 
     /**
-     * Without the cause, for an answer built from the innermost cause's message, as the MCP Server
-     * plugin builds a tool error. The store has already logged the cause.
+     * Without the cause, for an answer built from the innermost cause's message, as MCP Server 0.231
+     * builds a tool error. The store has already logged the cause.
      */
     public StoreUnavailableException() {
         super(MESSAGE);

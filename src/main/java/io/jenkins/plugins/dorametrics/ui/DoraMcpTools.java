@@ -202,7 +202,7 @@ public class DoraMcpTools implements McpServerExtension {
 
     /**
      * What {@code read} answers. A database that cannot be read is a tool error, never an answer of
-     * zeros, and the error leaves out its SQLite cause, because the MCP Server plugin sends the agent
+     * zeros, and the error leaves out its SQLite cause, because MCP Server 0.231 sends the agent
      * the message of the innermost cause.
      */
     private static Map<String, Object> answer(Supplier<Map<String, Object>> read) {
