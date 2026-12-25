@@ -16,6 +16,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1222,7 +1223,7 @@ public class MetricsStore {
                                              String branchPattern, String stagePattern) {
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
         return read(conn -> {
-            StageMarks marks = stageMarks(conn, stagePattern);
+            StageMarks marks = stagePattern == null ? null : stageMarks(conn, stagePattern);
             OpenFailures open = new OpenFailures();
             try (PreparedStatement ps = conn.prepareStatement(
                     failureStreaksOpenAtSql(jobName != null, filtered, scope, branchPattern, marks))) {
@@ -1239,31 +1240,67 @@ public class MetricsStore {
                     ps.setString(index++, jobPattern);
                 }
                 index = scope.bind(ps, index);
-                index = marks.bind(ps, index);
+                index = marks == null ? index : marks.bind(ps, index);
                 ps.setLong(index++, fromMs);
                 if (branchPattern != null) {
                     ps.setString(index++, branchPattern);
                 }
-                index = marks.bind(ps, index);
-                index = marks.bind(ps, index);
+                index = marks == null ? index : marks.bind(ps, index);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                index = marks == null ? index : marks.bind(ps, index);
+                index = marks == null ? index : marks.bind(ps, index);
                 ps.setLong(index++, fromMs);
                 if (branchPattern != null) {
                     ps.setString(index, branchPattern);
                 }
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
-                        String job = rs.getString(1);
-                        long start = rs.getLong(2);
-                        if (!rs.wasNull()) {
-                            open.starts.put(job, start);
-                        }
-                        long pendingEnd = rs.getLong(3);
-                        if (!rs.wasNull()) {
-                            open.firstPendingEnd.put(job, pendingEnd);
-                            open.pendingBefore.put(job, rs.getInt(4));
-                        }
+                    String job = rs.getString(1);
+                    long timestamp = rs.getLong(4);
+                    long durationMs = rs.getLong(5);
+                    String result = rs.getString(6);
+                    if (PENDING.equals(result)) {
+                        open.pendingBefore.merge(job, 1, Integer::sum);
+                        open.firstPendingEnd.merge(job, Math.min(timestamp + durationMs, fromMs), Math::min);
+                    } else {
+                        open.before.computeIfAbsent(job, k -> new ArrayList<>())
+                                .add(new BuildRecord(rs.getLong(2), job, rs.getInt(3), timestamp, durationMs, result,
+                                        null, null));
                     }
                 }
+            }
+            open.before.forEach((job, builds) -> {
+                    builds.sort(Comparator.comparingLong((BuildRecord b) -> b.timestamp + b.durationMs)
+                            .thenComparingLong(b -> b.timestamp).thenComparingInt(b -> b.buildNumber));
+                    Long failureStart = null;
+                    BuildRecord newestFailure = null;
+                    BuildRecord newestSuccess = null;
+                    for (BuildRecord build : builds) {
+                        if (build.isFailure()) {
+                            if (newestSuccess != null && isNewer(newestSuccess, build)) {
+                                continue;
+                            }
+                            failureStart = failureStart == null ? build.timestamp
+                                    : Math.min(failureStart, build.timestamp);
+                            if (newestFailure == null || isNewer(build, newestFailure)) {
+                                newestFailure = build;
+                            }
+                        } else if (build.isSuccess()) {
+                            if (newestSuccess == null || isNewer(build, newestSuccess)) {
+                                newestSuccess = build;
+                            }
+                            if (failureStart != null && (newestFailure == null || isNewer(build, newestFailure))) {
+                                failureStart = null;
+                                newestFailure = null;
+                            }
+                        }
+                    }
+                    if (failureStart != null) {
+                        open.starts.put(job, failureStart);
+                    }
+                });
             } catch (SQLException e) {
                 if (!patternFailed(e)) {
                     throw e;
@@ -1281,16 +1318,21 @@ public class MetricsStore {
      * idx_stages_build. The unary plus keeps SQLite off idx_builds_result, and LIMIT -1 keeps the
      * deployment of each build worked out once rather than once for each column that reads it.
      */
+    private static boolean isNewer(BuildRecord build, BuildRecord other) {
+        return build.timestamp > other.timestamp
+                || (build.timestamp == other.timestamp && build.buildNumber > other.buildNumber);
+    }
+
     static String failureStreaksOpenAtSql(boolean byName, boolean filtered, JobScope scope, String branchPattern,
-                                          StageMarks marks) {
-        return jobsAndStarts(byName, filtered, scope, branchPattern, marks)
-                + " SELECT job_name, MIN(CASE WHEN d = 'FAILURE' THEN timestamp END),"
-                + " MIN(CASE WHEN d = '" + PENDING + "' THEN timestamp + duration_ms END), SUM(d = '" + PENDING + "')"
-                + " FROM (SELECT f.job_name, f.timestamp, f.duration_ms, " + deployedResult("f", marks) + " AS d"
-                + " FROM starts st INNER JOIN builds f ON f.job_name = st.job_name"
+            StageMarks marks) {
+        return jobsAndStarts(byName, filtered, scope, branchPattern, marks, true)
+                + "SELECT job_name, id, build_number, timestamp, duration_ms, d FROM ("
+                + "SELECT f.job_name, f.id, f.build_number, "
+                + (marks == null ? "f.result" : deployedResult("f", marks)) + " AS d, f.timestamp, f.duration_ms"
+                + " FROM starts st JOIN builds f ON f.job_name = st.job_name"
                 + " AND f.timestamp >= st.since AND f.timestamp < ?"
-                + branchCondition("f.branch", branchPattern) + " LIMIT -1)"
-                + " WHERE d IN ('FAILURE', '" + PENDING + "') GROUP BY job_name";
+                + branchCondition("f.branch", branchPattern)
+                + " LIMIT -1) WHERE d IN ('SUCCESS', 'FAILURE', '" + PENDING + "')";
     }
 
     /**
@@ -1302,6 +1344,8 @@ public class MetricsStore {
         private final HashMap<String, Long> starts = new HashMap<>();
         private final HashMap<String, Long> firstPendingEnd = new HashMap<>();
         private final HashMap<String, Integer> pendingBefore = new HashMap<>();
+        /** Tracked builds from the settling success up to the window, by job. */
+        private final HashMap<String, List<BuildRecord>> before = new HashMap<>();
 
         /** By job, when the earliest failed deployment still open began. */
         public Map<String, Long> starts() {
@@ -1316,6 +1360,10 @@ public class MetricsStore {
         /** By job, how many builds are not checked yet. */
         public Map<String, Integer> pendingBefore() {
             return Collections.unmodifiableMap(pendingBefore);
+        }
+
+        public Map<String, List<BuildRecord>> before() {
+            return before;
         }
     }
 
@@ -1967,7 +2015,7 @@ public class MetricsStore {
      */
     static String leadTimesSql(boolean byName, boolean filtered, JobScope scope, String branchPattern,
                                StageMarks match) {
-        return jobsAndStarts(byName, filtered, scope, branchPattern, match)
+        return jobsAndStarts(byName, filtered, scope, branchPattern, match, false)
                 + " SELECT b.job_name, b.timestamp, b.duration_ms, "
                 + (match == null ? "b.result" : deployedResult("b", match))
                 + ","
@@ -1983,8 +2031,25 @@ public class MetricsStore {
      * deployment, and for each the start of its last one before the window, as {@code jobs} and
      * {@code starts}. Lead time and the failures open at the start of the window both begin here.
      */
+    /**
+     * A success settles a job when no newer tracked build had finished before it ended: it was the
+     * newest finished build at that moment, so older builds finishing after it change nothing and
+     * the walk can start there. Only newer builds starting while it ran can unsettle it, which
+     * bounds this check by its own run.
+     */
+    private static String settlingCondition(String branchPattern, StageMarks match) {
+        return " AND NOT EXISTS (SELECT 1 FROM builds n WHERE n.job_name = s.job_name"
+                + " AND n.timestamp >= s.timestamp AND n.timestamp < s.timestamp + s.duration_ms"
+                + " AND (n.timestamp > s.timestamp OR n.build_number > s.build_number)"
+                + " AND n.timestamp + n.duration_ms < s.timestamp + s.duration_ms"
+                + branchCondition("n.branch", branchPattern)
+                + (match == null ? " AND +n.result IN ('SUCCESS', 'FAILURE')"
+                        : " AND " + deployedResult("n", match) + " IN ('SUCCESS', 'FAILURE')")
+                + ")";
+    }
+
     private static String jobsAndStarts(boolean byName, boolean filtered, JobScope scope, String branchPattern,
-                                        StageMarks match) {
+            StageMarks match, boolean settling) {
         return "WITH jobs AS (SELECT DISTINCT job_name FROM builds WHERE "
                 + (byName ? "job_name = ? AND " : "")
                 + "timestamp BETWEEN ? AND ?" + succeeded("result", match)
@@ -1996,7 +2061,8 @@ public class MetricsStore {
                 + " WHERE s.job_name = j.job_name AND s.timestamp < ?" + succeeded("s.result", match)
                 + branchCondition("s.branch", branchPattern)
                 + deployedSuccessfully("s", match)
-                + " ORDER BY s.timestamp DESC LIMIT 1), " + Long.MIN_VALUE + ") AS since FROM jobs j)";
+                + (settling ? settlingCondition(branchPattern, match) : "")
+                + " ORDER BY s.timestamp DESC" + (settling ? ", s.build_number DESC" : "") + " LIMIT 1), " + Long.MIN_VALUE + ") AS since FROM jobs j)";
     }
 
     /**
