@@ -343,7 +343,7 @@ Put decimal thresholds in quotes, as the JCasC export writes them. An unquoted d
 
 Thresholds follow the rules above, so `cfrMediumPercent: "NaN"` applies as the default `15.0` with a warning, and an export does not write `NaN`.
 
-A **Production Stage Pattern** that is not a valid regex, from JCasC or the settings file, applies as the default with a warning in the Jenkins log. The dashboard, the REST API and the MCP tools keep working, and the dashboard shows the pattern in use.
+A **Production Job Pattern**, **Excluded Job Pattern**, **Production Branch Pattern** or **Production Stage Pattern** that is not a valid regex, from JCasC or the settings file, applies as the default with a warning in the Jenkins log. The dashboard, the REST API and the MCP tools keep working. The dashboard shows the stage pattern in use, and the System page shows the other three.
 
 ## Architecture
 
