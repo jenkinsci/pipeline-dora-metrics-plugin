@@ -359,26 +359,19 @@ public class DoraCalculator {
                                   String stagePattern) {
         Map<String, List<BuildRecord>> byJob = builds.stream()
                 .collect(Collectors.groupingBy(b -> b.jobName));
-        Map<String, Long> openAtStart;
-        Map<String, Long> pendingEnds;
-        if (stagePattern == null) {
-            openAtStart = store.failureStreaksOpenAt(fromMs, scope, branchPattern());
-            pendingEnds = Map.of();
-        } else {
-            MetricsStore.OpenFailures open = store.failureStreaksOpenAt(onlyJob, fromMs, toMs, jobPattern, scope,
-                    branchPattern(), stagePattern);
-            open.pendingBefore().forEach((job, pending) -> pendingBefore.merge(job, pending, Math::max));
-            openAtStart = open.starts();
-            pendingEnds = open.firstPendingEnd();
-        }
+        MetricsStore.OpenFailures open = store.failureStreaksOpenAt(onlyJob, fromMs, toMs, jobPattern, scope,
+                branchPattern(), stagePattern);
+        open.pendingBefore().forEach((job, pending) -> pendingBefore.merge(job, pending, Math::max));
+        Map<String, Long> pendingEnds = open.firstPendingEnd();
 
         List<long[]> restores = new ArrayList<>();
         for (Map.Entry<String, List<BuildRecord>> entry : byJob.entrySet()) {
-            List<BuildRecord> jobBuilds = entry.getValue();
+            List<BuildRecord> jobBuilds = new ArrayList<>(entry.getValue());
+            jobBuilds.addAll(open.before().getOrDefault(entry.getKey(), List.of()));
             jobBuilds.sort(Comparator.comparingLong((BuildRecord b) -> b.timestamp + b.durationMs)
                     .thenComparing(OLDEST_FIRST));
             // a run of failures open before the window began before every build in it
-            Long failureStart = openAtStart.get(entry.getKey());
+            Long failureStart = null;
             // one before the window counts as ending when the window starts, whatever its own end
             Long endBefore = pendingEnds.get(entry.getKey());
             Long firstPendingEnd = endBefore == null ? null : Math.min(endBefore, fromMs);
@@ -405,7 +398,7 @@ public class DoraCalculator {
                     }
                     if (failureStart != null && (newestFailure == null || isNewer(build, newestFailure))) {
                         long end = build.timestamp + build.durationMs;
-                        if (firstPendingEnd == null || end < firstPendingEnd) {
+                        if (build.timestamp >= fromMs && (firstPendingEnd == null || end < firstPendingEnd)) {
                             restores.add(new long[] {build.timestamp, end - failureStart});
                         }
                         failureStart = null;

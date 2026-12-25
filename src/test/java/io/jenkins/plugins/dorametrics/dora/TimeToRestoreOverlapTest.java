@@ -1,6 +1,7 @@
 package io.jenkins.plugins.dorametrics.dora;
 
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.ProbeBuilds;
 import io.jenkins.plugins.dorametrics.store.TestStores;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,7 +10,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -30,10 +34,14 @@ class TimeToRestoreOverlapTest {
     private long to;
     private long t;
     private int number;
+    private int storeNumber;
 
     @BeforeEach
-    void setUp() {
-        store = TestStores.at(dir);
+    void setUp() throws Exception {
+        java.nio.file.Path storeDir = dir.resolve("store-" + (++storeNumber));
+        java.nio.file.Files.createDirectories(storeDir);
+        store = TestStores.at(storeDir);
+        number = 0;
         // one whole UTC day in the past, so the trends have exactly one point
         from = LocalDate.now(ZoneOffset.UTC).minusDays(10).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
         to = from + 24 * HOUR - 1;
@@ -46,6 +54,20 @@ class TimeToRestoreOverlapTest {
 
     private DoraCalculator.DoraMetric mttr() {
         return new DoraCalculator(store, null, Collections.emptySet()).medianTimeToRestore(from, to, ".*");
+    }
+
+    private DoraCalculator.DoraMetric mttr(long fromMs, boolean stageMode) {
+        DoraCalculator calculator = new DoraCalculator(store, null, Collections.emptySet());
+        if (stageMode) {
+            calculator = calculator.countingStagesOf("Deploy");
+            ProbeBuilds.classifyNow(store, "Deploy");
+        }
+        return calculator.medianTimeToRestore(fromMs, to, ".*");
+    }
+
+    private void deployment(long startMin, long durationMin, String result) {
+        ProbeBuilds.build(store, "svc", ++number, t + startMin * MIN, durationMin * MIN, result,
+                "main", List.of(), "Deploy=" + result);
     }
 
     /** The day's time to restore in the trends, which should be what the card shows. */
@@ -116,5 +138,89 @@ class TimeToRestoreOverlapTest {
         build(80, 10, "SUCCESS");
         assertEquals(30 * MIN, mttr().rawValue, 1.0);
         assertEquals(30 * MIN, trendRestoreMs());
+    }
+
+    @Test
+    void recoveryLengthDoesNotChangeWhenPeriodStartsAfterOverlappingSuccess() throws Exception {
+        for (boolean stageMode : new boolean[] {false, true}) {
+            setUp();
+            if (stageMode) {
+                deployment(0, 10, "FAILURE");
+                deployment(20, 40, "SUCCESS");
+                deployment(30, 10, "FAILURE");
+                deployment(120, 5, "SUCCESS");
+            } else {
+                build(0, 10, "FAILURE");
+                build(20, 40, "SUCCESS");
+                build(30, 10, "FAILURE");
+                build(120, 5, "SUCCESS");
+            }
+            assertEquals(125 * MIN, mttr(t - 120 * MIN, stageMode).rawValue, 1.0, "stageMode=" + stageMode);
+            assertEquals(125 * MIN, mttr(t + 90 * MIN, stageMode).rawValue, 1.0, "stageMode=" + stageMode);
+
+        }
+    }
+
+    @Test
+    void olderFailureFinishingAfterNewerSuccessOpensNothingInShorterPeriod() throws Exception {
+        for (boolean stageMode : new boolean[] {false, true}) {
+            setUp();
+            if (stageMode) {
+                deployment(0, 120, "FAILURE");
+                deployment(60, 10, "SUCCESS");
+            } else {
+                build(0, 120, "FAILURE");
+                build(60, 10, "SUCCESS");
+            }
+            assertEquals("N/A", mttr(t - 120 * MIN, stageMode).displayValue, "stageMode=" + stageMode);
+            assertEquals("N/A", mttr(t + 30 * MIN, stageMode).displayValue, "stageMode=" + stageMode);
+        }
+    }
+
+    @Test
+    void randomOverlappingHistoriesMatchFullHistoryInBothModes() throws Exception {
+        Random random = new Random(102_2026L);
+        for (int history = 0; history < 300; history++) {
+            for (boolean stageMode : new boolean[] {false, true}) {
+                setUp();
+                List<Long> starts = new ArrayList<>();
+                long start = 0;
+                for (int i = 0; i < 12; i++) {
+                    start += random.nextInt(31);
+                    long duration = 1 + random.nextInt(90);
+                    String result = random.nextBoolean() ? "SUCCESS" : "FAILURE";
+                    starts.add(t + start * MIN);
+                    if (stageMode) {
+                        deployment(start, duration, result);
+                    } else {
+                        build(start, duration, result);
+                    }
+                }
+                DoraCalculator calculator = new DoraCalculator(store, null, Collections.emptySet());
+                if (stageMode) {
+                    calculator = calculator.countingStagesOf("Deploy");
+                    ProbeBuilds.classifyNow(store, "Deploy");
+                }
+                List<String> full = new ArrayList<>();
+                for (long[] restore : calculator.restoreTimes(t - MIN, to, ".*")) {
+                    full.add(restore[0] + ":" + restore[1]);
+                }
+                for (long periodStart : starts) {
+                    List<String> expected = new ArrayList<>();
+                    for (long[] restore : calculator.restoreTimes(t - MIN, to, ".*")) {
+                        if (restore[0] >= periodStart) {
+                            expected.add(restore[0] + ":" + restore[1]);
+                        }
+                    }
+                    List<String> actual = new ArrayList<>();
+                    for (long[] restore : calculator.restoreTimes(periodStart, to, ".*")) {
+                        actual.add(restore[0] + ":" + restore[1]);
+                    }
+                    assertEquals(expected, actual,
+                            "history=" + history + " stageMode=" + stageMode + " periodStart=" + periodStart);
+                }
+                assertEquals(full.size(), calculator.restoreTimes(t - MIN, to, ".*").size());
+            }
+        }
     }
 }
