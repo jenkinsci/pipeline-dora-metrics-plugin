@@ -8,7 +8,6 @@ import io.jenkins.plugins.dorametrics.dora.DoraCalculator.DoraMetric;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedStage;
-import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.StoreUnavailableException;
 import jenkins.model.Jenkins;
 import org.kohsuke.stapler.Stapler;

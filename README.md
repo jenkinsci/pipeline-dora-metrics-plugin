@@ -73,6 +73,7 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 - Collapsible sections that also work from the keyboard
 - Job drill-down links (click any pipeline to see its per-job metrics)
 - CSV download from the dashboard, CSV or JSON from `/dora-api/export`
+- The selected date range is preserved in the dashboard URL, so reloading or sharing the link keeps the same period.
 - Permission-aware: users only see jobs they have access to
 
 **Configuration**
