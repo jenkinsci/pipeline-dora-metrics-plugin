@@ -1,11 +1,10 @@
 package io.jenkins.plugins.dorametrics.store;
 
 import io.jenkins.plugins.dorametrics.store.MetricsStore.StageRecord;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.jvnet.hudson.test.JenkinsRule;
-import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -13,20 +12,14 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-@WithJenkins
 class StagesByBuildTest {
 
-    private JenkinsRule j;
-
-    @BeforeEach
-    void setUp(JenkinsRule rule) {
-        j = rule;
-    }
+    @TempDir
+    Path dir;
 
     @Test
     void everyBuildGetsItsOwnStagesInOrderAcrossBatches() {
-        MetricsStore.setInstance(null);
-        MetricsStore store = MetricsStore.getInstance();
+        MetricsStore store = TestStores.at(dir);
         long now = System.currentTimeMillis();
         List<Long> ids = new ArrayList<>();
         for (int i = 0; i < 1203; i++) { // more than two batches
