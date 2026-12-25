@@ -682,7 +682,9 @@ class DoraMcpToolsTest {
                 for (String name : new String[] {"no-such-app", "OPEN-APP", "team", "old-app"}) {
                     ToolResult result = admin.call("getDoraTrends", args("job", name, "days", 7));
                     assertTrue(result.isError(), transport + " " + name + ": " + result.text());
-                    assertTrue(result.text().contains(noSuchJob(name)), result.text());
+                    // MCP Server 0.245 hides most exception messages, so the type must be IllegalArgumentException to show this one.
+                    String message = JSONObject.fromObject(result.text()).getString("message");
+                    assertEquals("IllegalArgumentException: " + noSuchJob(name), message, result.text());
                     assertFalse(result.text().contains("period_days"), result.text());
                 }
                 ToolResult fresh = admin.call("getDoraTrends", args("job", "new-app", "days", 7));
