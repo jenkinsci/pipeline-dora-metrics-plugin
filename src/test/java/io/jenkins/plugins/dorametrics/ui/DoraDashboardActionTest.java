@@ -22,6 +22,7 @@ import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -209,8 +210,6 @@ class DoraDashboardActionTest {
         MetricsStore store = MetricsStore.getInstance();
         Path db = store.getDatabaseFile().toPath();
 
-        // Close the shared database connection before moving the file.
-        store.close();
 
         Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
         try {
@@ -276,6 +275,9 @@ class DoraDashboardActionTest {
         List<DomElement> tertiaryBtns = page.getByXPath(
                 "//button[contains(@class, 'dora-date-btn') and contains(@class, 'jenkins-button--tertiary')]");
         assertEquals(4, tertiaryBtns.size(), "Four date buttons should be tertiary");
+        assertTrue(page.getByXPath(
+            "//button[@data-days='90']").size() > 0,
+            "90d date button should exist");
     }
 
     /** The chart picks its unit from the durations and names it on its axis, so the title names none. */
@@ -297,6 +299,106 @@ class DoraDashboardActionTest {
 
         assertEquals("30", js(page,
                 "String(daysSince(document.getElementById('dora-from').value))"));
+    }
+            @Test
+    void ninetyDayRangeIsPreservedAfterRefresh() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics?days=90");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        page = wc.getPage(page.getUrl());
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("90", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("90", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+    }
+
+    @Test
+    void customDateRangeIsPreservedAfterRefresh() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2026-11-01&to=2026-11-15");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        page = wc.getPage(page.getUrl());
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("2026-11-01", js(page,
+                "document.getElementById('dora-from').value"));
+
+        assertEquals("2026-11-15", js(page,
+                "document.getElementById('dora-to').value"));
+    }
+
+    @Test
+    void unusablePresetOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics?days=15");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+    }
+
+    @Test
+    void futureStartDateOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2099-01-01&to=2099-01-15");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+    }
+
+    @Test
+    void futureEndDateIsCappedAtToday() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2026-12-20&to=2099-01-15");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals(
+                LocalDate.now().toString(),
+                js(page, "document.getElementById('dora-to').value"));
+    }
+
+    @Test
+    void incompleteDateRangeOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics?from=2026-11-01");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+    }
+
+    @Test
+    void malformedDateRangeOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2026-02-30&to=2026-03-01");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
     }
 
     /** The page script, run in the page: the unit it picks and the durations it speaks, as the rankings print them. */

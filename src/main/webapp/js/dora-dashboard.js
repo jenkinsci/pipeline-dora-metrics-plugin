@@ -46,13 +46,16 @@ function highlightDateButton(btn) {
     }
 }
 
-function setDays(days, btn) {
+function setDays(days, btn, skipLoad) {
     currentRange = { days: days };
     highlightDateButton(btn);
     document.getElementById('dora-from').value = '';
     document.getElementById('dora-to').value = '';
     updateRangeUrl();
-    loadAll();
+
+    if (!skipLoad) {
+        loadAll();
+    }
 }
 
 function applyCustomDate() {
@@ -85,8 +88,20 @@ function rangeQuery(range) {
     return viewerTz ? q + '&tz=' + encodeURIComponent(viewerTz) : q;
 }
 function updateRangeUrl() {
-    var query = rangeQuery(currentRange);
-    var url = window.location.pathname + '?' + query + window.location.hash;
+    var url = new URL(window.location.href);
+    var params = url.searchParams;
+
+    params.delete('days');
+    params.delete('from');
+    params.delete('to');
+
+    if (currentRange.from && currentRange.to) {
+        params.set('from', currentRange.from);
+        params.set('to', currentRange.to);
+    } else {
+        params.set('days', currentRange.days);
+    }
+
     window.history.replaceState(null, '', url);
 }
 function restoreRangeFromUrl() {
@@ -95,16 +110,19 @@ function restoreRangeFromUrl() {
     var from = params.get('from');
     var to = params.get('to');
 
+    var buttons = document.querySelectorAll('.dora-date-btn[data-days]');
+    var defaultButton = Array.from(buttons).find(function(btn) {
+        return btn.getAttribute('data-days') === '30';
+    });
+
     if (days !== null) {
-        var buttons = document.querySelectorAll('.dora-date-btn[data-days]');
         var selectedButton = Array.from(buttons).find(function(btn) {
             return btn.getAttribute('data-days') === days;
         });
 
         if (selectedButton) {
-            currentRange = { days: Number(days) };
-            highlightDateButton(selectedButton);
-            return Number(days) !== 30;
+            setDays(Number(days), selectedButton, true);
+            return true;
         }
     }
 
@@ -118,20 +136,37 @@ function restoreRangeFromUrl() {
             validDate.test(to) &&
             !isNaN(start.getTime()) &&
             !isNaN(end.getTime()) &&
-            start.getFullYear() + '-' +
-                String(start.getMonth() + 1).padStart(2, '0') + '-' +
-                String(start.getDate()).padStart(2, '0') === from &&
-            end.getFullYear() + '-' +
-                String(end.getMonth() + 1).padStart(2, '0') + '-' +
-                String(end.getDate()).padStart(2, '0') === to &&
-            from <= to
+            localDate(start) === from &&
+            localDate(end) === to
         ) {
+            var today = localDate(new Date());
+            if (to < from) {
+                var swap = from;
+                from = to;
+                to = swap;
+            }
+            // A future start date is unusable.
+            if (from > today) {
+                setDays(30, defaultButton, true);
+                return true;
+            }
+            // Do not allow the end date to exceed today.
+            if (to > today) {
+                to = today;
+            }
+
             currentRange = { from: from, to: to };
             document.getElementById('dora-from').value = from;
             document.getElementById('dora-to').value = to;
             highlightDateButton(null);
+            updateRangeUrl();
             return true;
         }
+    }
+
+    if (days !== null || from !== null || to !== null) {
+        setDays(30, defaultButton, true);
+        return true;
     }
 
     return false;
