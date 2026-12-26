@@ -46,11 +46,22 @@ function highlightDateButton(btn) {
     }
 }
 
+function fillDateFields(days) {
+    var today = new Date();
+    var toEl = document.getElementById('dora-to');
+    var fromEl = document.getElementById('dora-from');
+    if (toEl) { toEl.value = localDate(today); }
+    if (fromEl) {
+        var start = new Date(today);
+        start.setDate(start.getDate() - (days - 1));
+        fromEl.value = localDate(start);
+    }
+}
+
 function setDays(days, btn) {
     currentRange = { days: days };
     highlightDateButton(btn);
-    document.getElementById('dora-from').value = '';
-    document.getElementById('dora-to').value = '';
+    fillDateFields(days);
     loadAll();
 }
 
@@ -549,13 +560,9 @@ function createSparkline(id, data, color) {
     var today = new Date();
     var toEl = document.getElementById('dora-to');
     var fromEl = document.getElementById('dora-from');
-    if (toEl) { toEl.value = localDate(today); toEl.max = localDate(today); }
-    if (fromEl) {
-        var start = new Date(today);
-        start.setDate(start.getDate() - 29);
-        fromEl.value = localDate(start);
-        fromEl.max = localDate(today);
-    }
+    if (toEl) { toEl.max = localDate(today); }
+    if (fromEl) { fromEl.max = localDate(today); }
+    fillDateFields(30);
 
     ['rank-slowest', 'rank-failing', 'rank-improved', 'rank-flakiest', 'stage-slowest', 'stage-failing'].forEach(function(id) {
         var tbody = document.getElementById(id);
