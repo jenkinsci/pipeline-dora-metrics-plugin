@@ -398,7 +398,10 @@ class PendingFiguresTest {
             assertEquals(List.of(), wrong.subList(0, Math.min(20, wrong.size())), wrong.size() + " wrong");
             assertTrue(leftOut > 0, "some lead times were left out while builds were pending");
             assertTrue(restoresLeftOut > 0, "some recoveries were left out while builds were pending");
+            assertEquals(0, ownEndNotThere,
+                    "keeping a pending build's own end shows no recovery that is not there once all is checked");
             if (leftOutForBuildsBefore) {
+                assertTrue(leftOutWithPendingOnlyBefore > 0, "and some of them only for a build before the period");
             }
         }
     }
@@ -657,7 +660,7 @@ class PendingFiguresTest {
     }
 
     /**
-     * The recoveries a walk of {@code builds}, a job's builds in the order they started, gives over
+     * The recoveries a walk over the whole history of {@code builds} gives over
      * its deployments: from the first failed deployment of a run, one still open as the period
      * starts included, to the end of the next successful one, taken in the order they ended, the
      * newest deciding. A recovery that ends after a build not checked yet, from the last successful
@@ -667,27 +670,30 @@ class PendingFiguresTest {
      */
 
     /**
-     * The start of the last settling successful deployment before the period: a success that was
-     * the newest finished deployment when it ended, so no newer deployment had finished before it.
+     * The start of the settling successful deployment before the period, worked out by
+     * walking the whole history in the order the deployments finished: the last successful
+     * deployment before the period that was still the newest finished deployment when it
+     * ended. The walk decides it on its own, without the store's query.
      */
     private static long settlingStart(List<Build> builds, Function<Build, String> dep, long from) {
-        long since = Long.MIN_VALUE;
+        Comparator<Build> oldestFirst = Comparator.comparingLong(Build::start).thenComparingInt(Build::number);
+        List<Build> deployments = new ArrayList<>();
         for (Build b : builds) {
-            if (!"SUCCESS".equals(dep.apply(b)) || b.start() >= from) {
-                continue;
+            String d = dep.apply(b);
+            if ("SUCCESS".equals(d) || "FAILURE".equals(d)) {
+                deployments.add(b);
             }
-            boolean settling = true;
-            for (Build n : builds) {
-                String d = dep.apply(n);
-                boolean newer = n.start() > b.start() || (n.start() == b.start() && n.number() > b.number());
-                if (newer && ("SUCCESS".equals(d) || "FAILURE".equals(d))
-                        && n.start() + n.duration() < b.start() + b.duration()) {
-                    settling = false;
-                    break;
-                }
-            }
-            if (settling) {
+        }
+        deployments.sort(Comparator.comparingLong((Build b) -> b.start() + b.duration()).thenComparing(oldestFirst));
+        long since = Long.MIN_VALUE;
+        Build newestFinished = null;
+        for (Build b : deployments) {
+            if ("SUCCESS".equals(dep.apply(b)) && b.start() < from
+                    && (newestFinished == null || oldestFirst.compare(b, newestFinished) >= 0)) {
                 since = Math.max(since, b.start());
+            }
+            if (newestFinished == null || oldestFirst.compare(b, newestFinished) > 0) {
+                newestFinished = b;
             }
         }
         return since;

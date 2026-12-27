@@ -396,9 +396,11 @@ class ProductionStageViewsTest {
             assertTrue(overview.contains("so counts may be low, and rates and times cover the checked builds only."), overview);
             assertTrue(overview.contains("and the frequency is N/A when none ran, or while those that ran are not checked yet."),
                     overview);
-            assertTrue(overview.contains("Besides the builds of the period, pending_builds counts a job's builds since its last "
-                    + "successful deployment before the period when the job has a successful deployment in it, and a lead time "
-                    + "after a build not checked yet is left out, since that build may have deployed the commits."), overview);
+            assertTrue(overview.contains("Besides the builds of the period, pending_builds counts a job's builds since its settling "
+                    + "successful deployment before the period when the job has a successful deployment in it. That is the "
+                    + "last successful deployment before the period that was still the newest finished deployment when it "
+                    + "ended, so no newer deployment had already finished, and a lead time after a build not checked yet "
+                    + "is left out, since that build may have deployed the commits."), overview);
             assertTrue(overview.contains("A recovery after a build not checked yet is left out too, since that build may have "
                     + "started or ended a failure."), overview);
             assertFalse(overview.contains("missing deployments"), "pending figures are not only short: " + overview);

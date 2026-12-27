@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -88,9 +87,11 @@ public class DoraMcpTools implements McpServerExtension {
                     + "stage_names_pending, true when there are any. Names are checked once, in the background, and "
                     + "until then those builds are left out of every figure, so counts may be low, and rates and times "
                     + "cover the checked builds only. Besides the builds of the period, pending_builds counts a job's "
-                    + "builds since its last successful deployment before the period when the job has a successful "
-                    + "deployment in it, and a lead time after a build not checked yet is left out, since that build may "
-                    + "have deployed the commits. A recovery after a build not checked yet is left out too, since that "
+                    + "builds since its settling successful deployment before the period when the job has a successful "
+                    + "deployment in it. That is the last successful deployment before the period that was still the "
+                    + "newest finished deployment when it ended, so no newer deployment had already finished, and a "
+                    + "lead time after a build not checked yet is left out, since that build may have deployed the "
+                    + "commits. A recovery after a build not checked yet is left out too, since that "
                     + "build may have started or ended a failure. "
                     + "build_failure_rate is "
                     + "the share of failed builds among the builds that passed, were unstable or failed, so it equals "
@@ -203,7 +204,7 @@ public class DoraMcpTools implements McpServerExtension {
 
     /**
      * What {@code read} answers. A database that cannot be read is a tool error, never an answer of
-     * zeros, and the error leaves out its SQLite cause, because the MCP Server plugin sends the agent
+     * zeros, and the error leaves out its SQLite cause, because MCP Server 0.231 sends the agent
      * the message of the innermost cause.
      */
     private static Map<String, Object> answer(Supplier<Map<String, Object>> read) {
@@ -230,8 +231,8 @@ public class DoraMcpTools implements McpServerExtension {
     }
 
     /** The same answer for a job that does not exist and one the caller may not read. */
-    private static NoSuchElementException noSuchJob(String job) {
-        return new NoSuchElementException("No such job " + job + ". Give the exact full name, as getJobs gives it in fullName.");
+    private static IllegalArgumentException noSuchJob(String job) {
+        return new IllegalArgumentException("No such job " + job + ". Give the exact full name, as getJobs gives it in fullName.");
     }
 
     private static String text(Integer number) {

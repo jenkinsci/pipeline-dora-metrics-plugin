@@ -162,9 +162,7 @@ class DoraGlobalConfigurationTest {
     @Test
     void invalidRegexFallsBackToDefault() {
         config.setProductionJobPattern("[invalid");
-        // Should not crash, pattern recompiles on set
-        // shouldTrackJob should still work (falls back)
-        config.setProductionJobPattern(".*"); // reset
+        assertEquals(".*", config.getProductionJobPattern());
         assertTrue(config.shouldTrackJob("any-job"));
     }
 

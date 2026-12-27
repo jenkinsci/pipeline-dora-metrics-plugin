@@ -130,6 +130,61 @@ class ConfigurationAsCodeTest {
     }
 
     @Test
+    void jobAndBranchPatternsThatAreNotARegexGetTheirDefaultsWithAWarning(@TempDir Path dir) throws Exception {
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        config.setProductionJobPattern("first");
+        config.setExcludedJobPattern("first");
+        config.setProductionBranchPattern("first");
+        Path yaml = dir.resolve("bad-patterns.yml");
+        Files.writeString(yaml, "unclassified:\n  doraGlobalConfiguration:\n    productionJobPattern: \"[prod\"\n"
+                + "    excludedJobPattern: \"*-test\"\n    productionBranchPattern: \"main|[release\"\n", StandardCharsets.UTF_8);
+        try (LogRecorder logs = new LogRecorder().record(DoraGlobalConfiguration.class, Level.WARNING).capture(10)) {
+            ConfigurationAsCode.get().configure(yaml.toString());
+            assertPatternDefaultsWithOneWarningEach(config, logs);
+        }
+    }
+
+    @Test
+    void jobAndBranchPatternsThatAreNotARegexInTheSettingsFileGetTheirDefaultsWithAWarning() throws Exception {
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        String root = DoraGlobalConfiguration.class.getName();
+        Files.writeString(j.jenkins.getRootDir().toPath().resolve(root + ".xml"),
+                "<?xml version='1.1' encoding='UTF-8'?>\n<" + root + ">\n"
+                        + "  <productionJobPattern>[prod</productionJobPattern>\n"
+                        + "  <excludedJobPattern>*-test</excludedJobPattern>\n"
+                        + "  <productionBranchPattern>main|[release</productionBranchPattern>\n"
+                        + "  <retentionDays>90</retentionDays>\n</" + root + ">\n", StandardCharsets.UTF_8);
+        try (LogRecorder logs = new LogRecorder().record(DoraGlobalConfiguration.class, Level.WARNING).capture(10)) {
+            config.load();
+            assertPatternDefaultsWithOneWarningEach(config, logs);
+        }
+        assertEquals(90, config.getRetentionDays(), "the rest of the file is read");
+    }
+
+    private static void assertPatternDefaultsWithOneWarningEach(DoraGlobalConfiguration config, LogRecorder logs) {
+        assertEquals(".*", config.getProductionJobPattern());
+        assertEquals("", config.getExcludedJobPattern());
+        assertEquals("main|master", config.getProductionBranchPattern());
+        List<String> messages = logs.getMessages();
+        for (String start : List.of(
+                "Production Job Pattern [prod is not a valid regular expression, .* is used instead: ",
+                "Excluded Job Pattern *-test is not a valid regular expression, nothing is used instead: ",
+                "Production Branch Pattern main|[release is not a valid regular expression, main|master is used instead: ")) {
+            assertEquals(1, messages.stream().filter(m -> m.startsWith(start)).count(), start + " in " + messages);
+        }
+    }
+
+    @Test
+    void anEmptyBranchPatternStaysEmpty(@TempDir Path dir) throws Exception {
+        Path yaml = dir.resolve("empty-branch.yml");
+        Files.writeString(yaml, "unclassified:\n  doraGlobalConfiguration:\n    productionBranchPattern: \"\"\n",
+                StandardCharsets.UTF_8);
+        ConfigurationAsCode.get().configure(yaml.toString());
+
+        assertEquals("", DoraGlobalConfiguration.get().getProductionBranchPattern(), "empty counts every branch");
+    }
+
+    @Test
     void anExportAfterANaNThresholdDoesNotWriteNaN(@TempDir Path dir) throws Exception {
         Path yaml = dir.resolve("nan.yml");
         Files.writeString(yaml, "unclassified:\n  doraGlobalConfiguration:\n    cfrMediumPercent: \"NaN\"\n",

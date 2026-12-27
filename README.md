@@ -143,8 +143,10 @@ deployments while its `total_builds`, `successful`, `failed` and `avg_duration` 
 `overview` and `trends` also give `pending_builds` and `stage_names_pending`. Each stage name and job name is checked
 against the pattern once, in the background, and `pending_builds` counts the builds whose names are not checked yet.
 They are left out of every figure, so counts may be low, and rates and times cover the checked builds only. Besides the
-builds of the period, `pending_builds` counts a job's builds since its last successful deployment before the period when
-the job has a successful deployment in it. A lead time after a build that is not checked yet is left out, since that
+builds of the period, `pending_builds` counts a job's builds since its settling successful deployment before the period
+when the job has a successful deployment in it. That is the last successful deployment before the period that was still
+the newest finished deployment when it ended, so no newer deployment had already finished; only builds that started
+after it can change a recovery in the period. A lead time after a build that is not checked yet is left out, since that
 build may have deployed the commits. A recovery after a build that is not checked yet is left out too, since that build
 may have started or ended a failure. `stage_names_pending` is true when there are any.
 
@@ -183,11 +185,9 @@ Stage names longer than 200 characters are cut. When the database cannot be read
 never zeros.
 
 What a refusal says depends on the MCP Server version. With MCP Server 0.231 it carries this plugin's own text after
-the name of the error, such as `NoSuchElementException: No such job ...` or
-`StoreUnavailableException: The DORA metrics database cannot be read right now. ...`. With MCP Server 0.245 the
-texts of the 400 refusals come through as they are. A job name that matches nothing and a database that cannot be
-read get a generic internal error instead, and the reason is in the Jenkins log, with a warning and a stack trace for
-each such call.
+the name of the error, such as `IllegalArgumentException: No such job ...` or
+`StoreUnavailableException: The DORA metrics database cannot be read right now. ...`. With MCP Server 0.245 the same
+texts come through as they are, without the name of the error.
 
 A tool runs as the user the MCP client signs in as, usually with an API token, and gets that user's answer. Overall/Read
 is required, and a user without it is not shown the tools. Only the jobs that user can read are counted. A job that
@@ -249,7 +249,7 @@ Back up or replace `metrics.db` only while Jenkins is stopped. While it runs, re
 
 **When the database fails.** If the database cannot be written, because the disk is full, the file or its folder is not writable, another program holds it locked or the file is damaged, builds still finish but are not recorded. Manage Jenkins then shows administrators a red alert with the path, the error, how many builds were not recorded and what to do, and the log has one warning with the details for the whole outage rather than one per build. The alert cannot be dismissed while the database fails. A file or folder made read-only while Jenkins runs may only show at the next start, because the database the plugin already has open still takes writes. A database that could not be opened when Jenkins started is set up by the first write that works, without a restart. If `metrics.db` is moved or deleted while Jenkins runs, reads and writes fail and the alert shows, rather than a new empty database taking its place, and a file moved back is used again with nothing lost. A different file put in its place fails the same way while `metrics.db-wal` next to it is not empty, because that log belongs to the old file. Once that log is gone or empty, the file in its place is used. Once writes work again, the alert turns yellow if builds were missed and keeps their count until Import history has run, which adds the builds Jenkins still keeps within the import window, or an administrator clears it. While the database fails, the automatic first import waits, and Import history stops at the first read that fails or build it cannot write. `/dora-api/importStatus` gives the state as `database`, with `readable`, `writable` and `builds_not_recorded`. `readable` and `writable` are false from a failed read or write until one works again.
 
-If the database cannot be read, because the file is missing, damaged or not readable, nothing shows zeros in its place. The dashboard and the job tab say the metrics cannot be read and show N/A on every card and in every table, the REST API answers 503 and the MCP tools answer a tool error, the same for every user and without the path or the SQLite error. With MCP Server 0.231 that tool error carries the text of the 503. With MCP Server 0.245 it is a generic internal error, and the reason is in the Jenkins log. Manage Jenkins shows administrators the red alert, saying the database cannot be read, with the path and the error, and the log has one warning for the whole outage rather than one per read. The alert goes once a read works again, at the latest within the hour, when the plugin tries one itself. The scheduled cloud export sends nothing, logs a warning without the details and tries the same builds again within the hour.
+If the database cannot be read, because the file is missing, damaged or not readable, nothing shows zeros in its place. The dashboard and the job tab say the metrics cannot be read and show N/A on every card and in every table, the REST API answers 503 and the MCP tools answer a tool error, the same for every user and without the path or the SQLite error. That tool error carries the text of the 503. Manage Jenkins shows administrators the red alert, saying the database cannot be read, with the path and the error, and the log has one warning for the whole outage rather than one per read. The alert goes once a read works again, at the latest within the hour, when the plugin tries one itself. The scheduled cloud export sends nothing, logs a warning without the details and tries the same builds again within the hour.
 
 ### Build history import
 
@@ -345,7 +345,7 @@ Put decimal thresholds in quotes, as the JCasC export writes them. An unquoted d
 
 Thresholds follow the rules above, so `cfrMediumPercent: "NaN"` applies as the default `15.0` with a warning, and an export does not write `NaN`.
 
-A **Production Stage Pattern** that is not a valid regex, from JCasC or the settings file, applies as the default with a warning in the Jenkins log. The dashboard, the REST API and the MCP tools keep working, and the dashboard shows the pattern in use.
+A **Production Job Pattern**, **Excluded Job Pattern**, **Production Branch Pattern** or **Production Stage Pattern** that is not a valid regex, from JCasC or the settings file, applies as the default with a warning in the Jenkins log. The dashboard, the REST API and the MCP tools keep working. The dashboard shows the stage pattern in use, and the System page shows the other three.
 
 ## Architecture
 

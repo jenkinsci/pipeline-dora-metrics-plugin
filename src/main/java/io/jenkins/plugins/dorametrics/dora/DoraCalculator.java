@@ -344,16 +344,19 @@ public class DoraCalculator {
     /**
      * Every recovery among {@code builds} as {@code [start of the fixing build, time to restore]}:
      * from the first failure of a run of failures until the build that fixed it finished.
-     * Builds are taken in the order they finished and, as on the job page, the newest one
-     * decides: a failure that finishes after a newer build has passed opens nothing, and an
-     * older build that passes late does not fix a newer failure. With a stage pattern the
-     * records are production deployments, each with its deployment's result, and so are the
-     * failures still open when the window starts. A build not checked against the pattern yet is
-     * neither a failure nor a success, but it may have been either, so every recovery of its job
-     * that ends after it does is left out. One from the job's last successful deployment before
-     * the window to the window's start decides the failure still open at the start, whatever its
-     * end, so it counts as ending when the window starts, and every recovery of its job in the
-     * window is left out.
+     * The tracked builds from each job's settling success up to the window are walked with
+     * the builds of the window, in the order they finished and, as on the job page, the
+     * newest one decides: a failure that finishes after a newer build has passed opens
+     * nothing, and an older build that passes late does not fix a newer failure. Only
+     * builds that started after the settling success can change anything, so this gives
+     * the recoveries a walk over the whole history gives, wherever the window starts.
+     * With a stage pattern the records are production deployments, each with its
+     * deployment's result. A build not checked against the pattern yet is neither a
+     * failure nor a success, but it may have been either, so every recovery of its job
+     * that ends after it does is left out. One that started after the settling success
+     * and before the window decides the failure still open at the start, whatever its
+     * end, so it counts as ending when the window starts, and every recovery of its job
+     * in the window is left out.
      */
     private List<long[]> restores(List<BuildRecord> builds, long fromMs, long toMs, String jobPattern,
                                   String stagePattern) {
