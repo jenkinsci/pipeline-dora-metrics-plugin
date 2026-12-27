@@ -345,6 +345,37 @@ Thresholds follow the rules above, so `cfrMediumPercent: "NaN"` applies as the d
 
 A **Production Job Pattern**, **Excluded Job Pattern**, **Production Branch Pattern** or **Production Stage Pattern** that is not a valid regex, from JCasC or the settings file, applies as the default with a warning in the Jenkins log. The dashboard, the REST API and the MCP tools keep working. The dashboard shows the stage pattern in use, and the System page shows the other three.
 
+The export settings can also be configured with Configuration as Code. For HTTP export:
+
+```yaml
+unclassified:
+  doraGlobalConfiguration:
+    historyImportDays: 90
+    exportEnabled: true
+    exportIntervalHours: 6
+    exportStorage:
+      httpExportConfig:
+        url: "https://metrics.example.com/dora"
+        credentialsId: "dora-export"
+```
+
+For S3 export:
+
+```yaml
+unclassified:
+  doraGlobalConfiguration:
+    historyImportDays: 90
+    exportEnabled: true
+    exportIntervalHours: 6
+    exportStorage:
+      s3ExportConfig:
+        endpoint: "https://s3.example.com"
+        bucket: "dora"
+        credentialsId: "dora-export"
+```
+
+The `credentialsId` must reference credentials stored in Jenkins. HTTP export supports Secret text (Bearer token) or username/password (Basic authentication). S3 export uses username/password credentials, with the username as the access key ID and the password as the secret access key. Do not put secrets directly in the YAML configuration.
+
 ## Architecture
 
 ```

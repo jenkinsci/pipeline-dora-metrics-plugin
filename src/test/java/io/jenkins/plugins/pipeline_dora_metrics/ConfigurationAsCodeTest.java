@@ -2,6 +2,8 @@ package io.jenkins.plugins.pipeline_dora_metrics;
 
 import io.jenkins.plugins.casc.ConfigurationAsCode;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
+import io.jenkins.plugins.dorametrics.export.HttpExportConfig;
+import io.jenkins.plugins.dorametrics.export.S3ExportConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +55,15 @@ class ConfigurationAsCodeTest {
         assertEquals(43200, config.getLtEliteSeconds());
         assertEquals(43200, config.getMttrHighSeconds());
         assertEquals(20.0, config.getCfrMediumPercent(), 0);
+
+        assertEquals(90, config.getHistoryImportDays());
+        assertTrue(config.isExportEnabled());
+        assertEquals(6, config.getExportIntervalHours());
+
+        assertInstanceOf(HttpExportConfig.class, config.getExportStorage());
+        HttpExportConfig httpConfig = (HttpExportConfig) config.getExportStorage();
+        assertEquals("https://metrics.example.com/dora", httpConfig.getUrl());
+        assertEquals("dora-export", httpConfig.getCredentialsId());
 
         assertTrue(config.shouldTrackJob("deploy/api"), "the job settings take effect");
         assertTrue(config.shouldTrackJob("api-prod"));
@@ -208,5 +219,45 @@ class ConfigurationAsCodeTest {
         String yaml = out.toString(StandardCharsets.UTF_8);
         assertTrue(yaml.contains("retentionDays: 90"), yaml);
         assertFalse(yaml.contains("productionJobLabel"), yaml);
+    }
+
+    @Test
+    void anS3ExportConfigurationAppliesAndCanBeExported(@TempDir Path dir) throws Exception {
+        Path yaml = dir.resolve("s3-export.yml");
+
+        Files.writeString(yaml,
+                "unclassified:\n"
+                        + "  doraGlobalConfiguration:\n"
+                        + "    historyImportDays: 90\n"
+                        + "    exportEnabled: true\n"
+                        + "    exportIntervalHours: 6\n"
+                        + "    exportStorage:\n"
+                        + "      s3ExportConfig:\n"
+                        + "        endpoint: \"https://s3.example.com\"\n"
+                        + "        bucket: \"dora\"\n"
+                        + "        credentialsId: \"dora-export\"\n",
+                StandardCharsets.UTF_8);
+
+        ConfigurationAsCode.get().configure(yaml.toString());
+
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        assertEquals(90, config.getHistoryImportDays());
+        assertTrue(config.isExportEnabled());
+        assertEquals(6, config.getExportIntervalHours());
+
+        assertInstanceOf(S3ExportConfig.class, config.getExportStorage());
+        S3ExportConfig s3Config = (S3ExportConfig) config.getExportStorage();
+        assertEquals("https://s3.example.com", s3Config.getEndpoint());
+        assertEquals("dora", s3Config.getBucket());
+        assertEquals("dora-export", s3Config.getCredentialsId());
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ConfigurationAsCode.get().export(out);
+        String exported = out.toString(StandardCharsets.UTF_8);
+
+        assertTrue(exported.contains("s3ExportConfig:"), exported);
+        assertTrue(exported.contains("https://s3.example.com"), exported);
+        assertTrue(exported.contains("bucket: \"dora\""), exported);
+assertTrue(exported.contains("credentialsId: \"dora-export\""), exported);
     }
 }
