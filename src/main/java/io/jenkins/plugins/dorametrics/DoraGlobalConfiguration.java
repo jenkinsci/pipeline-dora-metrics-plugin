@@ -13,7 +13,6 @@ import org.kohsuke.stapler.StaplerRequest2;
 import org.kohsuke.stapler.verb.POST;
 
 import java.util.List;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -107,7 +106,8 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     /**
      * A hand-edited file, or one saved before the setters checked, can hold a threshold the bands
-     * cannot use. Each one read goes through its setter, which replaces it and logs a warning.
+     * cannot use or a pattern that is not a regex. Each one read goes through its setter, which
+     * replaces it and logs a warning.
      */
     @Override
     public synchronized void load() {
@@ -124,6 +124,9 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         setCfrElitePercent(getCfrElitePercent());
         setCfrHighPercent(getCfrHighPercent());
         setCfrMediumPercent(getCfrMediumPercent());
+        setProductionJobPattern(productionJobPattern);
+        setExcludedJobPattern(excludedJobPattern);
+        setProductionBranchPattern(productionBranchPattern);
         setProductionStagePattern(productionStagePattern);
     }
 
@@ -138,9 +141,10 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     @Override
     public boolean configure(StaplerRequest2 req, JSONObject json) throws FormException {
-        this.productionJobPattern = validateRegex(json.optString("productionJobPattern", ".*"), ".*");
-        this.excludedJobPattern = validateRegex(json.optString("excludedJobPattern", ""), "");
-        this.productionBranchPattern = validateRegex(json.optString("productionBranchPattern", "main|master"), "main|master");
+        this.productionJobPattern = validateRegex("Production Job Pattern", json.optString("productionJobPattern", ".*"), ".*");
+        this.excludedJobPattern = validateRegex("Excluded Job Pattern", json.optString("excludedJobPattern", ""), "");
+        this.productionBranchPattern = validateRegex("Production Branch Pattern",
+                json.optString("productionBranchPattern", "main|master"), "main|master");
         this.productionFolders = json.optString("productionFolders", "");
         this.trackAllBranches = json.optBoolean("trackAllBranches", true);
         setDeploymentsFromProductionStage(json.optBoolean("deploymentsFromProductionStage", false));
@@ -262,13 +266,15 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
         LOGGER.warning("DORA band threshold " + key + " " + value + " " + why + ", " + used + " is used instead");
     }
 
-    private String validateRegex(String pattern, String fallback) {
+    /** The pattern, or the fallback with a warning that names the setting when it is not a valid regex. */
+    private static String validateRegex(String setting, String pattern, String fallback) {
         if (pattern == null || pattern.isEmpty()) return fallback;
         try {
             Pattern.compile(pattern);
             return pattern;
         } catch (PatternSyntaxException e) {
-            LOGGER.log(Level.WARNING, "Invalid regex pattern: " + pattern, e);
+            LOGGER.warning(setting + " " + pattern + " is not a valid regular expression, "
+                    + (fallback.isEmpty() ? "nothing" : fallback) + " is used instead: " + e.getDescription());
             return fallback;
         }
     }
@@ -591,13 +597,23 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
     // --- Getters/Setters ---
 
     public String getProductionJobPattern() { return productionJobPattern; }
-    public void setProductionJobPattern(String v) { this.productionJobPattern = v; compilePatterns(); }
+    public void setProductionJobPattern(String v) {
+        this.productionJobPattern = validateRegex("Production Job Pattern", v, ".*");
+        compilePatterns();
+    }
 
     public String getExcludedJobPattern() { return excludedJobPattern; }
-    public void setExcludedJobPattern(String v) { this.excludedJobPattern = v; compilePatterns(); }
+    public void setExcludedJobPattern(String v) {
+        this.excludedJobPattern = validateRegex("Excluded Job Pattern", v, "");
+        compilePatterns();
+    }
 
     public String getProductionBranchPattern() { return productionBranchPattern; }
-    public void setProductionBranchPattern(String v) { this.productionBranchPattern = v; }
+    /** Empty counts every branch, so it is kept rather than replaced by the default. */
+    public void setProductionBranchPattern(String v) {
+        this.productionBranchPattern = v == null || v.isEmpty() ? v
+                : validateRegex("Production Branch Pattern", v, "main|master");
+    }
 
     public String getProductionFolders() { return productionFolders; }
     public void setProductionFolders(String v) { this.productionFolders = v; }

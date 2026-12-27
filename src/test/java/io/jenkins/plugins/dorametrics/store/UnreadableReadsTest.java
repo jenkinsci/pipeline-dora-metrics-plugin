@@ -207,6 +207,8 @@ class UnreadableReadsTest {
                 answered.add(read);
             } catch (StoreUnavailableException e) {
                 assertEquals(StoreUnavailableException.MESSAGE, e.getMessage(), read);
+                // MCP Server 0.245 hides most exception messages, so the type must be IllegalStateException to show this one.
+                assertInstanceOf(IllegalStateException.class, e, read);
                 assertTrue(e.getCause() instanceof SQLException, read + " keeps its cause for the log");
             } catch (Throwable e) {
                 answered.add(read + " threw " + e);

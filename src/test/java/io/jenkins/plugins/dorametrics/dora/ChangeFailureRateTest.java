@@ -1,12 +1,12 @@
 package io.jenkins.plugins.dorametrics.dora;
 
-import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.TestStores;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.jvnet.hudson.test.JenkinsRule;
-import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,20 +15,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Change failure rate is failed deployments over deployments. A build that was aborted or
  * never built did not deploy anything, so it must not count toward either.
  */
-@WithJenkins
 class ChangeFailureRateTest {
 
-    private JenkinsRule j;
+    @TempDir
+    Path dir;
 
     private MetricsStore store;
     private long now;
     private int number;
 
     @BeforeEach
-    void setUp(JenkinsRule rule) {
-        j = rule;
-        MetricsStore.setInstance(null);
-        store = MetricsStore.getInstance();
+    void setUp() {
+        store = TestStores.at(dir);
         now = System.currentTimeMillis();
     }
 
@@ -40,7 +38,7 @@ class ChangeFailureRateTest {
     }
 
     private String cfr() {
-        return new DoraCalculator(store, DoraGlobalConfiguration.get(), Collections.emptySet())
+        return new DoraCalculator(store, null, Collections.emptySet())
                 .changeFailureRate(now - 86_400_000L, now, ".*").displayValue;
     }
 
