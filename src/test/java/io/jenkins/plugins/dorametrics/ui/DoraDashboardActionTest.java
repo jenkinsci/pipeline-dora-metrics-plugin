@@ -294,6 +294,7 @@ class DoraDashboardActionTest {
         assertEquals("30", js(page,
                 "String(daysSince(document.getElementById('dora-from').value))"));
     }
+
     @Test
     void periodButtonsFillDateFields() throws Exception {
         WebClient wc = j.createWebClient();
@@ -301,7 +302,7 @@ class DoraDashboardActionTest {
         HtmlPage page = wc.goTo("dora-metrics");
         wc.waitForBackgroundJavaScript(10_000);
 
-        for (int days : new int[] {7, 365, 30}) {
+        for (int days : new int[] {7, 90, 180, 365, 30}) {
             HtmlButton button = page.getFirstByXPath("//button[@data-days='" + days + "']");
             assertNotNull(button, "period button for " + days + " days should exist");
             button.click();
@@ -311,6 +312,9 @@ class DoraDashboardActionTest {
                     "String(daysSince(document.getElementById('dora-from').value))"));
             assertEquals(js(page, "localDate(new Date())"), js(page,
                     "document.getElementById('dora-to').value"));
+            String csvHref = js(page, "document.getElementById('dora-export-csv').getAttribute('href')");
+            assertTrue(csvHref.contains("days=" + days),
+                    "CSV link should still request days=" + days + ", got: " + csvHref);
         }
     }
 
