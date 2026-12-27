@@ -258,6 +258,6 @@ class ConfigurationAsCodeTest {
         assertTrue(exported.contains("s3ExportConfig:"), exported);
         assertTrue(exported.contains("https://s3.example.com"), exported);
         assertTrue(exported.contains("bucket: \"dora\""), exported);
-assertTrue(exported.contains("credentialsId: \"dora-export\""), exported);
+        assertTrue(exported.contains("credentialsId: \"dora-export\""), exported);
     }
 }
