@@ -374,7 +374,7 @@ unclassified:
         credentialsId: "dora-export"
 ```
 
-The `credentialsId` must reference credentials stored in Jenkins. HTTP export supports Secret text (Bearer token) or username/password (Basic authentication). S3 export uses username/password credentials, with the username as the access key ID and the password as the secret access key. Do not put secrets directly in the YAML configuration.
+The `credentialsId`, when provided, refers to credentials stored in Jenkins. HTTP export credentials are optional. HTTP export supports Secret text (Bearer token) or username/password (Basic authentication). S3 export uses username/password credentials, with the username as the access key ID and the password as the secret access key. Do not put secrets directly in the YAML configuration.
 
 ## Architecture
 

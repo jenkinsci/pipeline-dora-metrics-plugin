@@ -39,7 +39,12 @@ class ConfigurationAsCodeTest {
 
     @Test
     void theExampleConfigurationApplies() {
-        ConfigurationAsCode.get().configure(getClass().getResource("configuration-as-code.yml").toExternalForm());
+        try (LogRecorder logs = new LogRecorder()
+                .record(DoraGlobalConfiguration.class, Level.WARNING).capture(10)) {
+            ConfigurationAsCode.get().configure(
+                    getClass().getResource("configuration-as-code.yml").toExternalForm());
+            assertTrue(logs.getMessages().isEmpty(), logs.getMessages().toString());
+        }
 
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         assertEquals(".*-prod", config.getProductionJobPattern());
@@ -238,7 +243,11 @@ class ConfigurationAsCodeTest {
                         + "        credentialsId: \"dora-export\"\n",
                 StandardCharsets.UTF_8);
 
-        ConfigurationAsCode.get().configure(yaml.toString());
+        try (LogRecorder logs = new LogRecorder()
+                .record(DoraGlobalConfiguration.class, Level.WARNING).capture(10)) {
+            ConfigurationAsCode.get().configure(yaml.toString());
+            assertTrue(logs.getMessages().isEmpty(), logs.getMessages().toString());
+        }
 
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         assertEquals(90, config.getHistoryImportDays());
