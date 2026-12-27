@@ -5,11 +5,14 @@ import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedPipeline;
 import io.jenkins.plugins.dorametrics.rankings.PipelineRanker.RankedStage;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.ui.DoraDashboardAction;
+import io.jenkins.plugins.dorametrics.store.TestStores;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -17,24 +20,21 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@WithJenkins
 class RankingFixesTest {
 
-    private static final long DAY = 86_400_000L;
+    @TempDir
+    Path dir;
 
-    private JenkinsRule j;
+    private static final long DAY = 86_400_000L;
 
     private MetricsStore store;
     private long now;
 
     @BeforeEach
-    void setUp(JenkinsRule rule) {
-        j = rule;
-        MetricsStore.setInstance(null);
-        store = MetricsStore.getInstance();
+    void setUp() {
+        store = TestStores.at(dir);
         now = System.currentTimeMillis();
     }
-
     private PipelineRanker ranker() {
         return new PipelineRanker(store, Collections.emptySet());
     }
@@ -100,7 +100,10 @@ class RankingFixesTest {
     }
 
     @Test
-    void historyOfDeletedJobsDoesNotTakeRankingSlots() throws Exception {
+    @WithJenkins
+    void historyOfDeletedJobsDoesNotTakeRankingSlots(JenkinsRule j) throws Exception {
+        MetricsStore.setInstance(null);
+        store = MetricsStore.getInstance();
         DoraGlobalConfiguration.get().setDashboardTopN(2);
         j.createFreeStyleProject("a");
         j.createFreeStyleProject("b");

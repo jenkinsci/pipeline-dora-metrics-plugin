@@ -137,6 +137,13 @@ public class JobMetricsAction implements Action {
                 notAvailable("Change Fail Rate"));
     }
 
+    public DoraMetric getBuildFailureRate() {
+        return isCountingProductionStages()
+                ? read(() -> perJobCalculator().buildFailureRate(thirtyDaysAgo(), now(), jobPattern()),
+                notAvailable(DoraCalculator.BUILD_FAILURE_RATE))
+                : null;
+    }
+
     public List<RankedStage> getSlowestStages() {
         Map<String, List<Long>> stageDurations = new LinkedHashMap<>();
 

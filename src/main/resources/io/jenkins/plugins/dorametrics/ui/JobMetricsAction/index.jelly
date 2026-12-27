@@ -12,6 +12,7 @@
         <j:set var="leadTime" value="${it.leadTime}"/>
         <j:set var="mttr" value="${it.medianTimeToRestore}"/>
         <j:set var="cfr" value="${it.changeFailureRate}"/>
+        <j:set var="buildRate" value="${it.buildFailureRate}"/>
         <j:set var="slowestStages" value="${it.slowestStages}"/>
         <j:set var="storeProblem" value="${it.storeProblem}"/>
         <j:set var="pendingNote" value="${it.pendingNote}"/>
@@ -63,6 +64,9 @@
                     <l:card title="Change Fail Rate">
                         <div class="dora-card-value">${cfr.displayValue}</div>
                         <span class="dora-card-band" style="background-color: ${cfr.band.color}">${cfr.band.label}</span>
+                        <j:if test="${buildRate != null}">
+                            <div id="dora-build-failure-rate" class="dora-card-note">${buildRate.name}: ${buildRate.displayValue}</div>
+                        </j:if>
                     </l:card>
                 </section>
             </div>

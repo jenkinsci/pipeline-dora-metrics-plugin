@@ -3,32 +3,34 @@ package io.jenkins.plugins.dorametrics.dora;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import hudson.model.FreeStyleProject;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
+import io.jenkins.plugins.dorametrics.store.TestStores;
 import io.jenkins.plugins.dorametrics.util.Period;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@WithJenkins
 class DoraCalculatorTest {
 
-    private JenkinsRule j;
+    @TempDir
+    Path dir;
 
     private MetricsStore store;
     private DoraCalculator calc;
 
     @BeforeEach
-    void setUp(JenkinsRule rule) {
-        j = rule;
-        MetricsStore.setInstance(null);
-        store = MetricsStore.getInstance();
-        calc = new DoraCalculator();
+    void setUp() {
+        store = TestStores.at(dir);
+        calc = new DoraCalculator(store, null, Collections.emptySet());
     }
 
     @Test
@@ -146,7 +148,8 @@ class DoraCalculatorTest {
     }
 
     @Test
-    void ignoresDisabledPipelinesWhenConfigured() throws Exception {
+    @WithJenkins
+    void ignoresDisabledPipelinesWhenConfigured(JenkinsRule j) throws Exception {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         j.createFreeStyleProject("cfr-active");
         FreeStyleProject disabled = j.createFreeStyleProject("cfr-disabled");
@@ -167,12 +170,12 @@ class DoraCalculatorTest {
         long to = now + 1000;
 
         config.setIgnoreDisabledPipelines(false);
-        DoraCalculator everything = new DoraCalculator();
+        DoraCalculator everything = new DoraCalculator(store, config);
         assertEquals(42.857, everything.changeFailureRate(from, to, ".*").rawValue, 0.01);
         assertTrue(everything.medianTimeToRestore(from, to, ".*").rawValue > 0);
 
         config.setIgnoreDisabledPipelines(true);
-        DoraCalculator filtered = new DoraCalculator();
+        DoraCalculator filtered = new DoraCalculator(store, config);
         assertEquals(0.0, filtered.changeFailureRate(from, to, ".*").rawValue, 0.001);
         assertEquals(0.0, filtered.medianTimeToRestore(from, to, ".*").rawValue, 0.001);
         assertEquals(3.0 / 30, filtered.deploymentFrequency(from, to, ".*").rawValue, 0.01);
@@ -180,7 +183,8 @@ class DoraCalculatorTest {
     }
 
     @Test
-    void ignoresDisabledPipelinesForLeadTime() throws Exception {
+    @WithJenkins
+    void ignoresDisabledPipelinesForLeadTime(JenkinsRule j) throws Exception {
         long now = System.currentTimeMillis();
         j.createFreeStyleProject("lt-active");
         hudson.model.FreeStyleProject retired = j.createFreeStyleProject("lt-retired");
@@ -203,8 +207,10 @@ class DoraCalculatorTest {
     }
 
     @Test
-    void deploymentFrequencyLeavesOutDaysPastRetention() {
+    @WithJenkins
+    void deploymentFrequencyLeavesOutDaysPastRetention(JenkinsRule j) {
         DoraGlobalConfiguration.get().setRetentionDays(30);
+        calc = new DoraCalculator(store, DoraGlobalConfiguration.get());
         long now = System.currentTimeMillis();
         long day = 86400000L;
         for (int i = 0; i < 45; i++) {
@@ -228,8 +234,10 @@ class DoraCalculatorTest {
     }
 
     @Test
-    void aDateRangeStartsAtTheFirstMidnightInsideRetention() {
+    @WithJenkins
+    void aDateRangeStartsAtTheFirstMidnightInsideRetention(JenkinsRule j) {
         DoraGlobalConfiguration.get().setRetentionDays(7);
+        calc = new DoraCalculator(store, DoraGlobalConfiguration.get());
         long now = System.currentTimeMillis();
         long day = 86400000L;
         // a zone where it is about noon, so the retention cutoff falls half a day after a midnight
@@ -364,7 +372,8 @@ class DoraCalculatorTest {
 
         long now = System.currentTimeMillis();
         long firstTwo = start + 90 * MINUTE;
-        for (DoraCalculator c : new DoraCalculator[] {new DoraCalculator(), new DoraCalculator().forJob("skew")}) {
+        DoraCalculator forJob = new DoraCalculator(store, null, Collections.emptySet()).forJob("skew");
+        for (DoraCalculator c : new DoraCalculator[] {calc, forJob}) {
             DoraCalculator.DoraMetric m = c.leadTimeForChanges(start - 5 * DAY, now, ".*");
             assertEquals(10 * DAY, m.rawValue, 0.0, "the one lead time of 0 or more, where the median of all three is -5m");
             assertEquals("10.0d", m.displayValue);
