@@ -8,7 +8,10 @@ import jenkins.model.Jenkins;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.LogRecorder;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+
+import java.util.logging.Level;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -104,11 +107,21 @@ class HistoryImportTaskTest {
 
         assertFalse(config.isHistoryImportDone(), "precondition");
 
-        Thread.currentThread().interrupt();
-        try {
-            task().execute(TaskListener.NULL);
-        } finally {
-            Thread.interrupted(); // clear it so the rest of the suite is unaffected
+        try (LogRecorder logs = new LogRecorder()
+                .record(HistoryImportTask.class, Level.WARNING)
+                .capture(10)) {
+            Thread.currentThread().interrupt();
+            try {
+                task().execute(TaskListener.NULL);
+            } finally {
+                Thread.interrupted(); // clear it so the rest of the suite is unaffected
+            }
+
+            assertTrue(logs.getMessages().stream()
+                    .anyMatch(m -> m.startsWith("Build history import stopped before the end")),
+                    "the warning should say the import stopped");
+            assertFalse(logs.getMessages().stream().anyMatch(m -> m.contains("wrote nothing")),
+                    "and not that it wrote nothing");
         }
 
         assertFalse(DoraGlobalConfiguration.get().isHistoryImportDone(),
