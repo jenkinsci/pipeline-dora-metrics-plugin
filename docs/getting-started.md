@@ -92,8 +92,8 @@ region fails the deployment.
 
 The setting is read when the figures are worked out, so checking or unchecking it recounts past periods at once.
 Each new stage name is tested against the pattern once, in the background. Builds not tested yet are left out, and
-the dashboard says how many. Once the box is checked, the dashboard shows the pattern in use under the cards, and the
-share of failed builds as Build Failure Rate under Change Fail Rate.
+the dashboard says how many. Once the box is checked, the dashboard shows the pattern in use under the cards. The
+dashboard and each job's DORA tab show the share of failed builds as Build Failure Rate under Change Fail Rate.
 
 ## Check the figures by hand
 
