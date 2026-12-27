@@ -672,6 +672,7 @@ class ProductionStageViewsTest {
             assertNotNull(page.getElementById("dora-store-error"), page.asXml());
             assertEquals("N/A", page.getElementById("kpi-cfr-value").asNormalizedText());
             assertEquals(BUILD_RATE + "N/A", buildRateText(page));
+            assertEquals(BUILD_RATE + "N/A", buildRateText(tabNow("app-deploy")));
         } finally {
             Files.move(db.resolveSibling("metrics.db.moved"), db);
         }
@@ -694,5 +695,25 @@ class ProductionStageViewsTest {
                     + "were unstable or failed, so it equals change_failure_rate under every_build. It is not rated, so "
                     + "its band is N/A, and its raw_value is null when no build finished."), overview);
         }
+    }
+
+    @Test
+    void theJobTabShowsItsBuildFailureRateInStageMode() throws Exception {
+        long now = System.currentTimeMillis();
+        ProbeBuilds.record(store, now - HOUR);
+        // a failed build that runs no deploy stage: it deploys nothing, so only the build failure rate moves
+        ProbeBuilds.build(store, "app-pr-skip", 3, now - HOUR / 2, "FAILURE", "Build=FAILURE");
+
+        assertNull(buildRate(tab("app-pr-skip")), "the default mode shows no extra line");
+
+        stageMode(DEFAULT_PATTERN);
+        HtmlPage page = tab("app-pr-skip");
+        DomNode card = page.getFirstByXPath("//div[@class='jenkins-card'][div[@class='jenkins-card__title' and "
+                + "normalize-space()='Change Fail Rate']]");
+        assertNotNull(card, page.asXml());
+        assertEquals("N/A", ((DomNode) card.querySelector(".dora-card-value")).asNormalizedText(),
+                "the job deploys nothing");
+        assertEquals(BUILD_RATE + "33.3%", buildRateText(page), "1 of its 3 finished builds failed");
+        assertTrue(card.isAncestorOf(buildRate(page)), "the line is read with the failure card");
     }
 }
