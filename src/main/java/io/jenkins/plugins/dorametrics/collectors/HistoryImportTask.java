@@ -75,7 +75,10 @@ public class HistoryImportTask extends AsyncPeriodicWork {
             }
 
             if (!shouldMarkDone(result)) {
-                LOGGER.warning("Build history import wrote nothing, leaving it to run again: " + result);
+                String prefix = result.completed
+                        ? "Build history import wrote nothing, leaving it to run again: "
+                        : "Build history import stopped before the end, leaving it to run again: ";
+                LOGGER.warning(prefix + result);
                 return;
             }
 
