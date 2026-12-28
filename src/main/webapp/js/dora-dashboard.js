@@ -152,19 +152,17 @@ function restoreRangeFromUrl() {
             !isNaN(start.getTime()) &&
             !isNaN(end.getTime()) &&
             localDate(start) === from &&
-            localDate(end) === to
+            localDate(end) === to &&
+            from <= to
         ) {
             var today = localDate(new Date());
-            if (to < from) {
-                var swap = from;
-                from = to;
-                to = swap;
-            }
+
             // A future start date is unusable.
             if (from > today) {
                 setDays(30, defaultButton, true);
                 return true;
             }
+
             // Do not allow the end date to exceed today.
             if (to > today) {
                 to = today;
