@@ -240,6 +240,7 @@ public class DoraApiAction implements RootAction {
             JSONObject j = new JSONObject();
             j.put("stage", s.stageName);
             j.put("value", s.displayValue);
+            j.put("raw_value", s.value);
             j.put("runs", s.occurrences);
             arr.add(j);
         }
@@ -630,6 +631,7 @@ public class DoraApiAction implements RootAction {
             JSONObject j = new JSONObject();
             j.put("job", r.jobName);
             j.put("value", r.displayValue);
+            j.put("raw_value", r.value);
             j.put("build_count", r.buildCount);
             if (r.isDeleted()) {
                 // job is still the recorded name, so it works as trends?job=
