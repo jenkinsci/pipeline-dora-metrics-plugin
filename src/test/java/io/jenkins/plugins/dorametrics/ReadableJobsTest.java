@@ -211,7 +211,7 @@ class ReadableJobsTest {
                 calls.put("getDoraTrends", () -> tools.getDoraTrends(null, 30, null, null, null));
                 calls.forEach((tool, call) -> {
                     StoreUnavailableException e = assertThrows(StoreUnavailableException.class, call, tool);
-                    // the MCP Server plugin sends the innermost cause's message, so there must be none
+                    // MCP Server 0.231 sends the innermost cause's message, so there must be none
                     assertNull(e.getCause(), tool);
                     List<String> extra = new ArrayList<>(notForAlice(e.getMessage()));
                     if (!extra.isEmpty()) {

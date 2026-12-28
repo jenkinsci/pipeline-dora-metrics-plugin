@@ -3,6 +3,7 @@ package io.jenkins.plugins.dorametrics.ui;
 import hudson.model.RootAction;
 import jenkins.model.Jenkins;
 import org.htmlunit.html.DomElement;
+import org.htmlunit.html.HtmlButton;
 import org.htmlunit.html.HtmlPage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -399,6 +400,29 @@ class DoraDashboardActionTest {
 
         assertEquals("30", js(page,
                 "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+    }
+
+    @Test
+    void periodButtonsFillDateFields() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+        HtmlPage page = wc.goTo("dora-metrics");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        for (int days : new int[] {7, 90, 180, 365, 30}) {
+            HtmlButton button = page.getFirstByXPath("//button[@data-days='" + days + "']");
+            assertNotNull(button, "period button for " + days + " days should exist");
+            button.click();
+            wc.waitForBackgroundJavaScript(10_000);
+
+            assertEquals(String.valueOf(days), js(page,
+                    "String(daysSince(document.getElementById('dora-from').value))"));
+            assertEquals(js(page, "localDate(new Date())"), js(page,
+                    "document.getElementById('dora-to').value"));
+            String csvHref = js(page, "document.getElementById('dora-export-csv').getAttribute('href')");
+            assertTrue(csvHref.contains("days=" + days),
+                    "CSV link should still request days=" + days + ", got: " + csvHref);
+        }
     }
 
     /** The page script, run in the page: the unit it picks and the durations it speaks, as the rankings print them. */

@@ -32,7 +32,7 @@ DORA has a fifth metric, Deployment Rework Rate, the share of deployments that w
 
 By default every successful build of a tracked job counts as a deployment. With the defaults that is every job on every branch, including CI and pull request builds, so point the job, folder and branch settings below at the jobs that deploy, or check **Count Deployments From a Production Stage** when CI and deploys run in the same jobs.
 
-With **Count Deployments From a Production Stage** checked, a deployment is a build that ran a stage matching **Production Stage Pattern**. Each stage name is tested on its own, never with its parent stage or the job name, so name the deploy stage so it says both what it does and where, such as Deploy to production, or set a pattern that fits your names. The default matches a name that says deploy, promote, rollout or ship and also prod, production, prd or live, in any order and any case, such as Deploy to production, prod-deploy, Promote to prd or Go live deploy. It leaves out names with pre-prod, preprod, non-prod, prod-like or prod mirror in them, undeploy, pre-deploy and post-deploy, names that say approve, verify, rollback, registry or notify, names with the word plan, and a name that says product, such as Deploy product docs. It misses names in other languages, such as Déploiement en production, a name that says only Deploy or only prod-eu, a name that says release but not deploy, such as Release to production, since a step such as Build Production Release builds rather than deploys, and a name such as Deploy to pre-prod and prod that also names a pre-production stage. It also matches some steps around a deploy that say both words, such as Smoke test prod after deploy or Prod deploy dry-run, so name those without deploy or set a pattern that fits your names. The matching stages of a build decide whether it deployed and whether that failed, each stage name on its own. A matching stage that was aborted or not built does not count, so a build with no other matching stage deployed nothing. When a matching stage failed and no other attempt of the same name passed or ended unstable, the deployment failed, so one region that failed fails it even when another region passed, while a deploy stage that passed on a retry has passed. That needs the region in the stage name, since stages with the same name in one build count as attempts of one stage, so in a matrix or in parallel branches that reuse one stage name the deployment passed when any of them passed. A matching stage that ended unstable counts as passed. When every matching stage passed or ended unstable, the deployment has the build's own result, and a build that was aborted or not built after its deploy stages passed deployed successfully, since the change reached production. A build of a job that never recorded a stage, such as a freestyle job, counts when its job name matches the pattern, with the build's own result, so an aborted or not built build of it is not a deployment. Once a job has recorded a stage only its stages count, so a later Pipeline build that failed before its first stage deployed nothing. All four metrics then follow these deployments. The commits of a build that deployed nothing count toward the next deployment. Change Fail Rate is failed deployments as a share of all deployments, and Failed Deployment Recovery Time runs from the start of a job's first failed deployment to the end of its next successful one, so a CI build that failed or passed in between neither starts nor ends it. The plugin sees only what the pipeline saw, so a deployment that went out green and broke production later counts as a success. The dashboard keeps the share of failed builds under the Change Fail Rate card as Build Failure Rate. The setting is read when the figures are worked out, so turning it on or off recounts past periods too, and the dashboard says under the cards which stages count. Expand **Show the default pattern** to see the regular expression. A custom pattern is shown in full.
+With **Count Deployments From a Production Stage** checked, a deployment is a build that ran a stage matching **Production Stage Pattern**. Each stage name is tested on its own, never with its parent stage or the job name, so name the deploy stage so it says both what it does and where, such as Deploy to production, or set a pattern that fits your names. The default matches a name that says deploy, promote, rollout or ship and also prod, production, prd or live, in any order and any case, such as Deploy to production, prod-deploy, Promote to prd or Go live deploy. It leaves out names with pre-prod, preprod, non-prod, prod-like or prod mirror in them, undeploy, pre-deploy and post-deploy, names that say approve, verify, rollback, registry or notify, names with the word plan, and a name that says product, such as Deploy product docs. It misses names in other languages, such as Déploiement en production, a name that says only Deploy or only prod-eu, a name that says release but not deploy, such as Release to production, since a step such as Build Production Release builds rather than deploys, and a name such as Deploy to pre-prod and prod that also names a pre-production stage. It also matches some steps around a deploy that say both words, such as Smoke test prod after deploy or Prod deploy dry-run, so name those without deploy or set a pattern that fits your names. The matching stages of a build decide whether it deployed and whether that failed, each stage name on its own. A matching stage that was aborted or not built does not count, so a build with no other matching stage deployed nothing. When a matching stage failed and no other attempt of the same name passed or ended unstable, the deployment failed, so one region that failed fails it even when another region passed, while a deploy stage that passed on a retry has passed. That needs the region in the stage name, since stages with the same name in one build count as attempts of one stage, so in a matrix or in parallel branches that reuse one stage name the deployment passed when any of them passed. A matching stage that ended unstable counts as passed. When every matching stage passed or ended unstable, the deployment has the build's own result, and a build that was aborted or not built after its deploy stages passed deployed successfully, since the change reached production. A build of a job that never recorded a stage, such as a freestyle job, counts when its job name matches the pattern, with the build's own result, so an aborted or not built build of it is not a deployment. Once a job has recorded a stage only its stages count, so a later Pipeline build that failed before its first stage deployed nothing. All four metrics then follow these deployments. The commits of a build that deployed nothing count toward the next deployment. Change Fail Rate is failed deployments as a share of all deployments, and Failed Deployment Recovery Time runs from the start of a job's first failed deployment to the end of its next successful one, so a CI build that failed or passed in between neither starts nor ends it. The plugin sees only what the pipeline saw, so a deployment that went out green and broke production later counts as a success. The dashboard and each job's DORA tab keep the share of failed builds under the Change Fail Rate card as Build Failure Rate. The setting is read when the figures are worked out, so turning it on or off recounts past periods too, and the dashboard says under the cards which stages count. Expand **Show the default pattern** to see the regular expression. A custom pattern is shown in full.
 
 Deployment Frequency counts the days the history import did not reach as days without deployments. Import more history to cover a longer period. Raising Data Retention does not bring back the builds it already deleted, but **Import history** adds the ones Jenkins still keeps, as far back as **Build History Import (days)**.
 
@@ -60,15 +60,16 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 
 **Per-Job Metrics**
 
-![The DORA Metrics tab of one job for the last 30 days. Cards show total builds, successful and failed builds and average duration, then the four metrics with their bands under Throughput and Instability, then each stage with its average duration and runs](docs/per-job-dora.png)
+![The DORA Metrics tab of one job for the last 30 days. Cards show total builds, successful and failed builds and average duration, then the four metrics with their bands under Throughput and Instability, with the job's Build Failure Rate under Change Fail Rate, then each stage with its average duration and runs](docs/per-job-dora.png)
 
 - A DORA Metrics tab on every job the settings track, for the last 30 days, or the days **Data Retention (days)** keeps when that is fewer
 - Stage breakdown with duration and run counts
+- With **Count Deployments From a Production Stage** checked, the job's Build Failure Rate under its Change Fail Rate card
 
 **Dashboard**
 - Charts of successful and failed builds by day, and of average build duration in seconds, minutes or hours, whichever suits the slowest day in view
 - A sparkline of each DORA metric, day by day, on its card
-- Date range picker (7d / 30d / 90d / 180d / 1y / custom dates up to today). The cards, charts, rankings, stage tables and the CSV link all follow it. The date fields start 29 days before today, so **Apply** without a change covers 30 days, matching the 30d preset
+- Date range picker (7d / 30d / 90d / 180d / 1y / custom dates up to today). The cards, charts, rankings, stage tables and the CSV link all follow it. The page opens on 30d. Every period button fills the date fields with its own days up to today, so **Apply** without a change covers the same period
 - Days are counted in the browser's time zone. When Jenkins does not know that zone, they are counted in Jenkins' zone and the page says so
 - Collapsible sections that also work from the keyboard
 - Job drill-down links (click any pipeline to see its per-job metrics)
@@ -184,11 +185,9 @@ Stage names longer than 200 characters are cut. When the database cannot be read
 never zeros.
 
 What a refusal says depends on the MCP Server version. With MCP Server 0.231 it carries this plugin's own text after
-the name of the error, such as `NoSuchElementException: No such job ...` or
-`StoreUnavailableException: The DORA metrics database cannot be read right now. ...`. With MCP Server 0.245 the
-texts of the 400 refusals come through as they are. A job name that matches nothing and a database that cannot be
-read get a generic internal error instead, and the reason is in the Jenkins log, with a warning and a stack trace for
-each such call.
+the name of the error, such as `IllegalArgumentException: No such job ...` or
+`StoreUnavailableException: The DORA metrics database cannot be read right now. ...`. With MCP Server 0.245 the same
+texts come through as they are, without the name of the error.
 
 A tool runs as the user the MCP client signs in as, usually with an API token, and gets that user's answer. Overall/Read
 is required, and a user without it is not shown the tools. Only the jobs that user can read are counted. A job that
@@ -250,7 +249,7 @@ Back up or replace `metrics.db` only while Jenkins is stopped. While it runs, re
 
 **When the database fails.** If the database cannot be written, because the disk is full, the file or its folder is not writable, another program holds it locked or the file is damaged, builds still finish but are not recorded. Manage Jenkins then shows administrators a red alert with the path, the error, how many builds were not recorded and what to do, and the log has one warning with the details for the whole outage rather than one per build. The alert cannot be dismissed while the database fails. A file or folder made read-only while Jenkins runs may only show at the next start, because the database the plugin already has open still takes writes. A database that could not be opened when Jenkins started is set up by the first write that works, without a restart. If `metrics.db` is moved or deleted while Jenkins runs, reads and writes fail and the alert shows, rather than a new empty database taking its place, and a file moved back is used again with nothing lost. A different file put in its place fails the same way while `metrics.db-wal` next to it is not empty, because that log belongs to the old file. Once that log is gone or empty, the file in its place is used. Once writes work again, the alert turns yellow if builds were missed and keeps their count until Import history has run, which adds the builds Jenkins still keeps within the import window, or an administrator clears it. While the database fails, the automatic first import waits, and Import history stops at the first read that fails or build it cannot write. `/dora-api/importStatus` gives the state as `database`, with `readable`, `writable` and `builds_not_recorded`. `readable` and `writable` are false from a failed read or write until one works again.
 
-If the database cannot be read, because the file is missing, damaged or not readable, nothing shows zeros in its place. The dashboard and the job tab say the metrics cannot be read and show N/A on every card and in every table, the REST API answers 503 and the MCP tools answer a tool error, the same for every user and without the path or the SQLite error. With MCP Server 0.231 that tool error carries the text of the 503. With MCP Server 0.245 it is a generic internal error, and the reason is in the Jenkins log. Manage Jenkins shows administrators the red alert, saying the database cannot be read, with the path and the error, and the log has one warning for the whole outage rather than one per read. The alert goes once a read works again, at the latest within the hour, when the plugin tries one itself. The scheduled cloud export sends nothing, logs a warning without the details and tries the same builds again within the hour.
+If the database cannot be read, because the file is missing, damaged or not readable, nothing shows zeros in its place. The dashboard and the job tab say the metrics cannot be read and show N/A on every card and in every table, the REST API answers 503 and the MCP tools answer a tool error, the same for every user and without the path or the SQLite error. That tool error carries the text of the 503. Manage Jenkins shows administrators the red alert, saying the database cannot be read, with the path and the error, and the log has one warning for the whole outage rather than one per read. The alert goes once a read works again, at the latest within the hour, when the plugin tries one itself. The scheduled cloud export sends nothing, logs a warning without the details and tries the same builds again within the hour.
 
 ### Build history import
 
@@ -346,7 +345,38 @@ Put decimal thresholds in quotes, as the JCasC export writes them. An unquoted d
 
 Thresholds follow the rules above, so `cfrMediumPercent: "NaN"` applies as the default `15.0` with a warning, and an export does not write `NaN`.
 
-A **Production Stage Pattern** that is not a valid regex, from JCasC or the settings file, applies as the default with a warning in the Jenkins log. The dashboard, the REST API and the MCP tools keep working, and the dashboard shows the pattern in use.
+A **Production Job Pattern**, **Excluded Job Pattern**, **Production Branch Pattern** or **Production Stage Pattern** that is not a valid regex, from JCasC or the settings file, applies as the default with a warning in the Jenkins log. The dashboard, the REST API and the MCP tools keep working. The dashboard shows the stage pattern in use, and the System page shows the other three.
+
+The export settings can also be configured with Configuration as Code. For HTTP export:
+
+```yaml
+unclassified:
+  doraGlobalConfiguration:
+    historyImportDays: 90
+    exportEnabled: true
+    exportIntervalHours: 6
+    exportStorage:
+      httpExportConfig:
+        url: "https://metrics.example.com/dora"
+        credentialsId: "dora-export"
+```
+
+For S3 export:
+
+```yaml
+unclassified:
+  doraGlobalConfiguration:
+    historyImportDays: 90
+    exportEnabled: true
+    exportIntervalHours: 6
+    exportStorage:
+      s3ExportConfig:
+        endpoint: "https://s3.example.com"
+        bucket: "dora"
+        credentialsId: "dora-export"
+```
+
+The `credentialsId`, when provided, refers to credentials stored in Jenkins. HTTP export credentials are optional. HTTP export supports Secret text (Bearer token) or username/password (Basic authentication). S3 export uses username/password credentials, with the username as the access key ID and the password as the secret access key. Do not put secrets directly in the YAML configuration.
 
 ## Architecture
 

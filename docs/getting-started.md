@@ -92,8 +92,8 @@ region fails the deployment.
 
 The setting is read when the figures are worked out, so checking or unchecking it recounts past periods at once.
 Each new stage name is tested against the pattern once, in the background. Builds not tested yet are left out, and
-the dashboard says how many. Once the box is checked, the dashboard shows the pattern in use under the cards, and the
-share of failed builds as Build Failure Rate under Change Fail Rate.
+the dashboard says how many. Once the box is checked, the dashboard shows the pattern in use under the cards. The
+dashboard and each job's DORA tab show the share of failed builds as Build Failure Rate under Change Fail Rate.
 
 ## Check the figures by hand
 
@@ -203,5 +203,5 @@ four read-only tools.
    `days`, or `from` and `to`, and `tz`, as the REST API does. The two ranking tools also take `limit`, and
    `getDoraTrends` takes `job`. They return the same JSON as the REST API, under `result`.
 
-When a tool cannot answer, MCP Server 0.231 passes on this plugin's reason. MCP Server 0.245 gives a generic internal
-error for a job name that matches nothing or a database that cannot be read, and the reason is in the Jenkins log.
+When a tool cannot answer, the tool error gives this plugin's reason, such as a job name that matches nothing or a
+database that cannot be read. MCP Server 0.231 puts the name of the error in front of it.

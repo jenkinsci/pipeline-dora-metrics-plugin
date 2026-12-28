@@ -5,6 +5,10 @@ import hudson.model.FreeStyleProject;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import io.jenkins.plugins.dorametrics.store.TestStores;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
+import java.util.Collections;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
@@ -12,20 +16,18 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@WithJenkins
 class PipelineRankerTest {
 
-    private JenkinsRule j;
+    @TempDir
+    Path dir;
 
     private MetricsStore store;
     private PipelineRanker ranker;
 
     @BeforeEach
-    void setUp(JenkinsRule rule) {
-        j = rule;
-        MetricsStore.setInstance(null);
-        store = MetricsStore.getInstance();
-        ranker = new PipelineRanker();
+    void setUp() {
+        store = TestStores.at(dir);
+        ranker = new PipelineRanker(store, Collections.emptySet());
     }
 
     @Test
@@ -119,7 +121,8 @@ class PipelineRankerTest {
     }
 
     @Test
-    void ignoresDisabledPipelinesWhenConfigured() throws Exception {
+    @WithJenkins
+    void ignoresDisabledPipelinesWhenConfigured(JenkinsRule j) throws Exception {
         DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
         j.createFreeStyleProject("rank-active");
         FreeStyleProject disabled = j.createFreeStyleProject("rank-disabled");
@@ -139,13 +142,13 @@ class PipelineRankerTest {
         long to = now + 1000;
 
         config.setIgnoreDisabledPipelines(false);
-        PipelineRanker everything = new PipelineRanker();
+        PipelineRanker everything = new PipelineRanker(store);
         assertEquals("rank-disabled", everything.slowestPipelines(from, to, 10).get(0).jobName);
         assertEquals("rank-disabled", everything.flakiestPipelines(from, to, 10).get(0).jobName);
         assertEquals("deploy-disabled", everything.slowestStages(from, to, 10).get(0).stageName);
 
         config.setIgnoreDisabledPipelines(true);
-        PipelineRanker filtered = new PipelineRanker();
+        PipelineRanker filtered = new PipelineRanker(store);
         List<PipelineRanker.RankedPipeline> slowest = filtered.slowestPipelines(from, to, 10);
         assertEquals(1, slowest.size());
         assertEquals("rank-active", slowest.get(0).jobName);

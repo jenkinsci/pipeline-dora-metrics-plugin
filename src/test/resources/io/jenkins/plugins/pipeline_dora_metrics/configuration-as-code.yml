@@ -9,6 +9,13 @@ unclassified:
     retentionDays: 180
     dashboardTopN: 15
     showDeletedPipelinesInRankings: true
+    historyImportDays: 90
+    exportEnabled: true
+    exportIntervalHours: 6
+    exportStorage:
+      httpExportConfig:
+        url: "https://metrics.example.com/dora"
+        credentialsId: "dora-export"
     # Decimal thresholds go in quotes, as the JCasC export writes them: an unquoted
     # decimal such as 2.0 is skipped without an error.
     dfEliteThreshold: "2.0"

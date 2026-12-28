@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -203,7 +202,7 @@ public class DoraMcpTools implements McpServerExtension {
 
     /**
      * What {@code read} answers. A database that cannot be read is a tool error, never an answer of
-     * zeros, and the error leaves out its SQLite cause, because the MCP Server plugin sends the agent
+     * zeros, and the error leaves out its SQLite cause, because MCP Server 0.231 sends the agent
      * the message of the innermost cause.
      */
     private static Map<String, Object> answer(Supplier<Map<String, Object>> read) {
@@ -230,8 +229,8 @@ public class DoraMcpTools implements McpServerExtension {
     }
 
     /** The same answer for a job that does not exist and one the caller may not read. */
-    private static NoSuchElementException noSuchJob(String job) {
-        return new NoSuchElementException("No such job " + job + ". Give the exact full name, as getJobs gives it in fullName.");
+    private static IllegalArgumentException noSuchJob(String job) {
+        return new IllegalArgumentException("No such job " + job + ". Give the exact full name, as getJobs gives it in fullName.");
     }
 
     private static String text(Integer number) {

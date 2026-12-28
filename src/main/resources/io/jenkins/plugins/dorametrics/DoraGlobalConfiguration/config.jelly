@@ -16,7 +16,7 @@
             <f:textbox default=""/>
         </f:entry>
         <f:entry title="Production Branch Pattern" field="productionBranchPattern"
-                 description="Regex for production branches (e.g., 'main|master|release/.*').">
+                 description="Regex for the branches that count in the four DORA metrics when Track All Branches is unchecked (e.g., 'main|master|release/.*'). The pattern has to match the whole branch name, so use 'release/.*' for 'release/1.2'.">
             <f:textbox default="main|master"/>
         </f:entry>
         <f:entry title="Track All Branches" field="trackAllBranches"
