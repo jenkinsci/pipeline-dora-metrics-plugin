@@ -144,8 +144,10 @@ deployments while its `total_builds`, `successful`, `failed` and `avg_duration` 
 `overview` and `trends` also give `pending_builds` and `stage_names_pending`. Each stage name and job name is checked
 against the pattern once, in the background, and `pending_builds` counts the builds whose names are not checked yet.
 They are left out of every figure, so counts may be low, and rates and times cover the checked builds only. Besides the
-builds of the period, `pending_builds` counts a job's builds since its last successful deployment before the period when
-the job has a successful deployment in it. A lead time after a build that is not checked yet is left out, since that
+builds of the period, `pending_builds` counts a job's builds since its settling successful deployment before the period
+when the job has a successful deployment in it. That is the last successful deployment before the period that was still
+the newest finished deployment when it ended, so no newer deployment had already finished; only builds that started
+after it can change a recovery in the period. A lead time after a build that is not checked yet is left out, since that
 build may have deployed the commits. A recovery after a build that is not checked yet is left out too, since that build
 may have started or ended a failure. `stage_names_pending` is true when there are any.
 
