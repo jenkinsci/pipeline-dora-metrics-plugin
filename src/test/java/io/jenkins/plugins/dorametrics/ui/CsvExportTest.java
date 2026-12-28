@@ -9,6 +9,7 @@ import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+
 @WithJenkins
 class CsvExportTest {
 
@@ -30,6 +31,7 @@ class CsvExportTest {
         assertEquals("job_name,build_number,timestamp,duration_ms,result,trigger_type,branch\n"
                 + "app,7," + ts + ",1500,SUCCESS,SCM,main\n", csv);
     }
+    
     @Test
     void theJsonExportHoldsTheseKeys() throws Exception {
         MetricsStore.setInstance(null);
