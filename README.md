@@ -163,6 +163,24 @@ export started are not in it. If reading the first 1000 fails, the export answer
 fails, the export stops after the builds already sent and the controller logs a warning. A JSON export then ends
 without its closing brackets, so it does not parse. A CSV export ends after its last complete row.
 
+An export holds builds only, without their stages or commits. Without `days`, or `from` and `to`, it covers 90 days.
+`format=csv` gives CSV, and without `format` it is JSON.
+
+The JSON has `period_days`, `time_zone`, `total_builds` and `builds`. Each build has these fields, listed in CSV
+column order:
+
+| CSV column | JSON key | Value |
+|---|---|---|
+| `job_name` | `job` | Name of the job |
+| `build_number` | `build` | Build number |
+| `timestamp` | `timestamp` | When the build started, in milliseconds since 1970 UTC |
+| `duration_ms` | `duration_ms` | Duration in milliseconds. The build ended at `timestamp` plus `duration_ms` |
+| `result` | `result` | Result in Jenkins: `SUCCESS`, `UNSTABLE`, `FAILURE`, `ABORTED` or `NOT_BUILT` |
+| `trigger_type` | `trigger` | `USER`, `UPSTREAM`, `TIMER`, `SCM`, `REMOTE`, `OTHER` or `UNKNOWN` |
+| `branch` | `branch` | Branch name |
+
+A build without a branch or a trigger has an empty cell in the CSV and `null` in the JSON.
+
 **MCP tools**
 
 With the [MCP Server plugin](https://plugins.jenkins.io/mcp-server/) installed, version 0.231 or later, AI agents
