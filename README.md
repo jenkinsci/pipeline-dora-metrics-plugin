@@ -69,7 +69,7 @@ Change Lead Time is worked out per job from that job's own changelogs. A deploy 
 **Dashboard**
 - Charts of successful and failed builds by day, and of average build duration in seconds, minutes or hours, whichever suits the slowest day in view
 - A sparkline of each DORA metric, day by day, on its card
-- Date range picker (7d / 30d / 90d / 180d / 1y / custom dates up to today). The cards, charts, rankings, stage tables and the CSV link all follow it. The page opens on 30d. Every period button fills the date fields with its own days up to today, so **Apply** without a change covers the same period
+- Date range picker (7d / 30d / 90d / 180d / 1y / custom dates up to today). The cards, charts, rankings, stage tables and the CSV link all follow it. The page opens on 30d. Every period button fills the date fields with its own days up to today. A button counts back from now in steps of 24 hours, so it also counts the end of the day before the From date, and **Apply** without a change leaves those hours out
 - Days are counted in the browser's time zone. When Jenkins does not know that zone, they are counted in Jenkins' zone and the page says so
 - Collapsible sections that also work from the keyboard
 - Job drill-down links (click any pipeline to see its per-job metrics)
@@ -309,7 +309,7 @@ are skipped, so on an instance that has been collecting for a while the run find
 
 **Cloud Export:** When enabled, sends the builds finished since the last successful export, with their stages, to an S3-compatible bucket or an HTTP endpoint every **Export Interval (hours)**, default `24`. The first export has no last one to start from, so it sends the builds of the last day, or of the last interval when that is longer, and older history is not exported. Credentials come from the Jenkins credentials store. The snapshot is written to a temporary file next to the database and sent from there, so a long backlog takes little memory. If the builds cannot all be read, nothing is sent, and the same builds are tried again within the hour. A file left there by a controller stopped during an export is removed the next time the database is opened.
 
-**DORA Thresholds:** The Elite, High and Medium boundaries for each metric. Below Medium is Low.
+**DORA Band Thresholds:** The Elite, High and Medium boundaries for each metric. Below Medium is Low.
 
 | Metric | Elite | High | Medium |
 |--------|-------|------|--------|
