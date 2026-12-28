@@ -373,7 +373,7 @@ public class DoraCalculator {
             jobBuilds.addAll(open.before().getOrDefault(entry.getKey(), List.of()));
             jobBuilds.sort(Comparator.comparingLong((BuildRecord b) -> b.timestamp + b.durationMs)
                     .thenComparing(OLDEST_FIRST));
-            // a run of failures open before the window began before every build in it
+            // earliest start of the failures in the run still open, whenever they began
             Long failureStart = null;
             // one before the window counts as ending when the window starts, whatever its own end
             Long endBefore = pendingEnds.get(entry.getKey());

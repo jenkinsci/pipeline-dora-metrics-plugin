@@ -660,16 +660,6 @@ class PendingFiguresTest {
     }
 
     /**
-     * The recoveries a walk over the whole history of {@code builds} gives over
-     * its deployments: from the first failed deployment of a run, one still open as the period
-     * starts included, to the end of the next successful one, taken in the order they ended, the
-     * newest deciding. A recovery that ends after a build not checked yet, from the last successful
-     * deployment before the period, is left out, since that build may have been either. Such a
-     * build before the period counts as ending when the period starts, since it decides the
-     * failure still open then, unless {@code ownEnd}, the rule before, which kept its own end.
-     */
-
-    /**
      * The start of the settling successful deployment before the period, worked out by
      * walking the whole history in the order the deployments finished: the last successful
      * deployment before the period that was still the newest finished deployment when it
@@ -704,6 +694,15 @@ class PendingFiguresTest {
         return restores(builds, deployed, ids, from, to, false);
     }
 
+    /**
+     * The recoveries a walk over the whole history of {@code builds} gives over
+     * its deployments: from the first failed deployment of a run, one still open as the period
+     * starts included, to the end of the next successful one, taken in the order they ended, the
+     * newest deciding. A recovery that ends after a build not checked yet, from the settling successful
+     * deployment before the period, is left out, since that build may have been either. Such a
+     * build before the period counts as ending when the period starts, since it decides the
+     * failure still open then, unless {@code ownEnd}, the rule before, which kept its own end.
+     */
     private static List<String> restores(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from,
                                          long to, boolean ownEnd) {
         java.util.function.Function<Build, String> dep = b -> deployed.get(ids.get(b.job() + "#" + b.number()));
