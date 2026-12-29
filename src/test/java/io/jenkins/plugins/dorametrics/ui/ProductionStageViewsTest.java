@@ -399,8 +399,11 @@ class ProductionStageViewsTest {
             assertTrue(overview.contains("Besides the builds of the period, pending_builds counts a job's builds since its settling "
                     + "successful deployment before the period when the job has a successful deployment in it. That is the "
                     + "last successful deployment before the period that was still the newest finished deployment when it "
-                    + "ended, so no newer deployment had already finished, and a lead time after a build not checked yet "
-                    + "is left out, since that build may have deployed the commits."), overview);
+                    + "ended, so no newer deployment had already finished. It also counts a job's builds after the period "
+                        + "that finish no later than a build of the period, since one of those can still decide whether a "
+                        + "build of the period fixed anything, and a recovery it could change is left out, and a lead time "
+                        + "after a build not checked yet is left out, since that build may have deployed the commits."),
+                overview);
             assertTrue(overview.contains("A recovery after a build not checked yet is left out too, since that build may have "
                     + "started or ended a failure."), overview);
             assertFalse(overview.contains("missing deployments"), "pending figures are not only short: " + overview);
