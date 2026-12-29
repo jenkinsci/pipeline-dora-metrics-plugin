@@ -152,6 +152,12 @@ may have started or ended a failure. `stage_names_pending` is true when there ar
 failure. With `every_build` it equals `change_failure_rate`. It is not rated, since DORA's bands rate deployments, so
 its `band` is always `N/A`, and its `raw_value` is null only when no build finished.
 
+Each row in `pipelines` has `job`, `value`, `raw_value` and `build_count`, and each row in `stages` has `stage`,
+`value`, `raw_value` and `runs`. `value` is text to show, and `raw_value` is the same figure as a number.
+In `slowest` it is the average duration in milliseconds. In `most_failing` it is the percent that failed, 0 to 100.
+In `flakiest` it is the percent of times the result flipped, 0 to 100. In `most_improved` it is the change in percent,
+negative because the job got faster.
+
 Each day in `trends` gives its average build duration in milliseconds, `avg_duration_ms`, and as text in the
 format the rankings use, `avg_duration`, such as `12m 30s`. Both are null on a day without builds. Its
 `lead_time_ms` and `restore_time_ms` are that day's medians.
