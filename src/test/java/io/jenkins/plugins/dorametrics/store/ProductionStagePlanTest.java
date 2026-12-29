@@ -138,6 +138,21 @@ class ProductionStagePlanTest {
                                     leadWhich);
                             readsStagesByBuild(lead, mark, leadWhich);
                         }
+
+                        // the builds after the end of a period that can still decide a recovery
+                        // in it, one query for all the jobs, in both modes
+                        for (MetricsStore.StageMarks decidingMark : new MetricsStore.StageMarks[] {mark, null}) {
+                            List<String> deciding = plan(MetricsStore.decidingAfterEndSql(2, scope, branch, decidingMark));
+                            String decidingWhich = which + "deciding after the end, stageMode="
+                                    + (decidingMark != null) + ": " + deciding;
+                            searchesOnly(deciding, decidingWhich);
+                            assertTrue(deciding.stream().anyMatch(l -> l.matches(
+                                    "SEARCH f USING (COVERING )?INDEX idx_builds_job_time \\(job_name=\\? AND timestamp>\\?.*\\)")),
+                                    decidingWhich);
+                            if (decidingMark != null) {
+                                readsStagesByBuild(deciding, decidingMark, decidingWhich);
+                            }
+                        }
                     }
                 }
             }
