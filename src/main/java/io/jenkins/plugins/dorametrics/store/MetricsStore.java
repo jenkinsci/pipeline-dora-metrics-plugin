@@ -1284,6 +1284,75 @@ public class MetricsStore {
     }
 
     /**
+     * By job, the tracked builds that start after {@code toMs} and finish no later than that
+     * job's horizon in {@code horizons}: the builds after the end of a period that can still
+     * decide whether a build of the period fixed anything, since one that finishes after
+     * every build of the period decides nothing in it. One query for all the jobs, each
+     * searched through idx_builds_job_time. With {@code stagePattern} set the tracked builds
+     * are production deployments, each with its deployment's result, and a build not checked
+     * against the pattern yet comes back as PENDING. The branch pattern and the scope apply
+     * as they do to the builds of the period.
+     */
+    public Map<String, List<BuildRecord>> buildsDecidingAfterEnd(Map<String, Long> horizons, long toMs,
+            JobScope scope, String branchPattern, String stagePattern) {
+        if (horizons.isEmpty()) {
+            return Map.of();
+        }
+        return read(conn -> {
+            StageMarks marks = stagePattern == null ? null : stageMarks(conn, stagePattern);
+            Map<String, List<BuildRecord>> deciding = new HashMap<>();
+            try (PreparedStatement ps = conn.prepareStatement(
+                    decidingAfterEndSql(horizons.size(), scope, branchPattern, marks))) {
+                int index = 1;
+                for (Map.Entry<String, Long> horizon : horizons.entrySet()) {
+                    ps.setString(index++, horizon.getKey());
+                    ps.setLong(index++, horizon.getValue());
+                }
+                index = marks == null ? index : marks.bind(ps, index);
+                ps.setLong(index++, toMs);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                scope.bind(ps, index);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String job = rs.getString(1);
+                        deciding.computeIfAbsent(job, k -> new ArrayList<>())
+                                .add(new BuildRecord(rs.getLong(2), job, rs.getInt(3), rs.getLong(4),
+                                        rs.getLong(5), rs.getString(6), null, null));
+                    }
+                }
+            } catch (SQLException e) {
+                if (!patternFailed(e)) {
+                    throw e;
+                }
+                LOGGER.log(Level.WARNING, "Failed to query builds deciding after the period end", e);
+            }
+            return deciding;
+        });
+    }
+
+    /**
+     * The query of the method above, for {@code jobs} horizons. LIMIT -1 keeps the deployment
+     * of each build worked out once rather than once for each column that reads it.
+     */
+    static String decidingAfterEndSql(int jobs, JobScope scope, String branchPattern, StageMarks marks) {
+        StringBuilder horizons = new StringBuilder("WITH horizons(job_name, horizon) AS (VALUES (?,?)");
+        for (int i = 1; i < jobs; i++) {
+            horizons.append(", (?,?)");
+        }
+        return horizons + ") SELECT job_name, id, build_number, timestamp, duration_ms, d FROM ("
+                + "SELECT f.job_name, f.id, f.build_number, "
+                + (marks == null ? "f.result" : deployedResult("f", marks)) + " AS d, f.timestamp, f.duration_ms"
+                + " FROM horizons h JOIN builds f ON f.job_name = h.job_name"
+                + " AND f.timestamp > ? AND f.timestamp <= h.horizon"
+                + " AND f.timestamp + f.duration_ms <= h.horizon"
+                + branchCondition("f.branch", branchPattern)
+                + scope.condition("f.job_name")
+                + " LIMIT -1) WHERE d IN ('SUCCESS', 'FAILURE', '" + PENDING + "')";
+    }
+
+    /**
      * Builds that finished after {@code afterMs} and no later than {@code untilMs}, leaving out
      * the given job names. A build is stored when it finishes, so this is what an export that
      * ran at {@code afterMs} could not have seen yet, however long before that the build started.
