@@ -67,6 +67,8 @@ public class DoraCalculator {
     private long pendingInPeriod;
     /** By job, the builds before a period not checked yet that a walk of this calculator read. */
     private final Map<String, Integer> pendingBefore = new java.util.HashMap<>();
+    /** By job, the builds after a period not checked yet that a walk of this calculator read. */
+    private final Map<String, Integer> pendingAfter = new java.util.HashMap<>();
 
     public DoraCalculator() {
         this(MetricsStore.getInstance(), DoraGlobalConfiguration.get());
@@ -357,6 +359,14 @@ public class DoraCalculator {
      * and before the window decides the failure still open at the start, whatever its
      * end, so it counts as ending when the window starts, and every recovery of its job
      * in the window is left out.
+     * A build that starts after the window can still finish before a build of the window
+     * and decide whether that one fixed anything, so the tracked builds after the window
+     * that finish no later than the last tracked build of the window are walked too, here
+     * only, where they can move the newest success or failure but never count as a fix:
+     * a recovery is counted only when its fixing build started inside the window. That
+     * gives the same recoveries wherever the window ends, as at its start. One of those
+     * builds not checked yet leaves out the recoveries it could change the same way, and
+     * counts in {@link #pendingBuilds()}, since it is why they are missing.
      */
     private List<long[]> restores(List<BuildRecord> builds, long fromMs, long toMs, String jobPattern,
                                   String stagePattern) {
@@ -366,11 +376,30 @@ public class DoraCalculator {
                 branchPattern(), stagePattern);
         open.pendingBefore().forEach((job, pending) -> pendingBefore.merge(job, pending, Math::max));
         Map<String, Long> pendingEnds = open.firstPendingEnd();
+        // per job, the latest end of a tracked build of the window that finishes after it:
+        // a build after the window that finishes later than that decides nothing in it
+        Map<String, Long> horizons = new java.util.HashMap<>();
+        for (BuildRecord build : builds) {
+            long end = build.timestamp + build.durationMs;
+            if (end > toMs && (build.isSuccess() || build.isFailure()
+                    || MetricsStore.PENDING.equals(build.result))) {
+                horizons.merge(build.jobName, end, Math::max);
+            }
+        }
+        Map<String, List<BuildRecord>> deciding = store.buildsDecidingAfterEnd(horizons, toMs, scope,
+                branchPattern(), stagePattern);
+        deciding.forEach((job, after) -> {
+            int pending = (int) after.stream().filter(b -> MetricsStore.PENDING.equals(b.result)).count();
+            if (pending > 0) {
+                pendingAfter.merge(job, pending, Math::max);
+            }
+        });
 
         List<long[]> restores = new ArrayList<>();
         for (Map.Entry<String, List<BuildRecord>> entry : byJob.entrySet()) {
             List<BuildRecord> jobBuilds = new ArrayList<>(entry.getValue());
             jobBuilds.addAll(open.before().getOrDefault(entry.getKey(), List.of()));
+            jobBuilds.addAll(deciding.getOrDefault(entry.getKey(), List.of()));
             jobBuilds.sort(Comparator.comparingLong((BuildRecord b) -> b.timestamp + b.durationMs)
                     .thenComparing(OLDEST_FIRST));
             // earliest start of the failures in the run still open, whenever they began
@@ -401,7 +430,8 @@ public class DoraCalculator {
                     }
                     if (failureStart != null && (newestFailure == null || isNewer(build, newestFailure))) {
                         long end = build.timestamp + build.durationMs;
-                        if (build.timestamp >= fromMs && (firstPendingEnd == null || end < firstPendingEnd)) {
+                        if (build.timestamp >= fromMs && build.timestamp <= toMs
+                                && (firstPendingEnd == null || end < firstPendingEnd)) {
                             restores.add(new long[] {build.timestamp, end - failureStart});
                         }
                         failureStart = null;
@@ -548,16 +578,20 @@ public class DoraCalculator {
 
     /**
      * How many builds the figures worked out so far left out because they are not checked
-     * against Production Stage Pattern yet: those of the period, and those before it that a lead
-     * time or a recovery could have started from. They are left out of every figure, so counts may be low, and
+     * against Production Stage Pattern yet: those of the period, those before it that a lead
+     * time or a recovery could have started from, and those after it that could have decided
+     * a recovery in it. They are left out of every figure, so counts may be low, and
      * rates and times cover the checked builds only. 0 outside stage mode.
      */
     public long pendingBuilds() {
-        long before = 0;
+        long around = 0;
         for (int builds : pendingBefore.values()) {
-            before += builds;
+            around += builds;
         }
-        return pendingInPeriod + before;
+        for (int builds : pendingAfter.values()) {
+            around += builds;
+        }
+        return pendingInPeriod + around;
     }
 
     /** Where deployments come from with {@code config}: every_build or production_stage. */
