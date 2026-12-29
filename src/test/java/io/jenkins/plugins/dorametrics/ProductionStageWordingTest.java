@@ -74,8 +74,10 @@ class ProductionStageWordingTest {
         assertAll(
                 () -> assertTrue(readme.contains("Deployment Frequency is N/A when no such build ran in the period, or while "
                         + "those that ran are not checked yet,"), "README"),
-                () -> assertTrue(readme.contains("Besides the builds of the period, `pending_builds` counts a job's builds since its "
-                        + "last successful deployment before the period when the job has a successful deployment in it."), "README"),
+                () -> assertTrue(readme.contains("Besides the builds of the period, `pending_builds` counts a job's builds since its settling "
+                        + "successful deployment before the period"), "README"),
+                () -> assertTrue(readme.contains("That is the last successful deployment before the period that was still")
+                        && readme.contains("the newest finished deployment when it ended"), "README settling"),
                 () -> assertTrue(readme.contains("A lead time after a build that is not checked yet is left out, since that build "
                         + "may have deployed the commits."), "README"));
     }

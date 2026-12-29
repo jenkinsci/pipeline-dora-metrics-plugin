@@ -83,6 +83,16 @@ public final class ProbeBuilds {
         return store.classifier.pattern();
     }
 
+    /**
+     * Hands {@code store} {@code pattern} and lets the background check go only as far as
+     * stage row {@code stagesUpTo}, so builds recorded after that stay not checked yet.
+     */
+    public static void classifyUpTo(MetricsStore store, String pattern, long stagesUpTo) {
+        store.classifier.stagesLimit = stagesUpTo;
+        store.classifier.buildsLimit = Long.MAX_VALUE;
+        classifyNow(store, pattern);
+    }
+
     /** Hands {@code store} {@code pattern}, or null for every build, and waits as above. */
     public static void classifyNow(MetricsStore store, String pattern) {
         store.useStagePattern(pattern);

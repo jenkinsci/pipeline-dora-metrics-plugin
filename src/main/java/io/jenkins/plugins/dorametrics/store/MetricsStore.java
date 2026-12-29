@@ -1161,68 +1161,25 @@ public class MetricsStore {
     }
 
     /**
-     * For every job whose failures had not been fixed yet at {@code beforeMs}, when its run of
-     * failures began: the earliest FAILURE after that job's last SUCCESS before that moment.
-     * Lets a recovery inside a window be measured from a failure that started before it.
-     */
-    public java.util.Map<String, Long> failureStreaksOpenAt(long beforeMs, Set<String> excludedJobs,
-                                                             String branchPattern) {
-        return failureStreaksOpenAt(beforeMs, JobScope.excluding(excludedJobs), branchPattern);
-    }
-
-    /** As above, over the jobs in scope. */
-    public java.util.Map<String, Long> failureStreaksOpenAt(long beforeMs, JobScope scope, String branchPattern) {
-        String sql = "SELECT f.job_name, MIN(f.timestamp) FROM builds f"
-                + " WHERE f.timestamp < ? AND f.result = 'FAILURE'"
-                + branchCondition("f.branch", branchPattern)
-                + " AND NOT EXISTS (SELECT 1 FROM builds s WHERE s.job_name = f.job_name"
-                + " AND s.result = 'SUCCESS' AND s.timestamp > f.timestamp AND s.timestamp < ?"
-                + branchCondition("s.branch", branchPattern) + ")"
-                + scope.condition("f.job_name")
-                + " GROUP BY f.job_name";
-        return read(conn -> {
-            java.util.Map<String, Long> starts = new java.util.HashMap<>();
-            try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                int index = 1;
-                ps.setLong(index++, beforeMs);
-                if (branchPattern != null) {
-                    ps.setString(index++, branchPattern);
-                }
-                ps.setLong(index++, beforeMs);
-                if (branchPattern != null) {
-                    ps.setString(index++, branchPattern);
-                }
-                scope.bind(ps, index);
-                try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        starts.put(rs.getString(1), rs.getLong(2));
-                    }
-                }
-            } catch (SQLException e) {
-                if (!patternFailed(e)) {
-                    throw e;
-                }
-                LOGGER.log(Level.WARNING, "Failed to query open failure streaks", e);
-            }
-            return starts;
-        });
-    }
-
-    /**
-     * As above, over production deployments, for each job with a deployment that passed from
-     * {@code fromMs} to {@code toMs}: the earliest failed deployment after that job's last successful
-     * one before {@code fromMs}. Only those jobs, since only a deployment that passed in the window
-     * can end a failure open at its start. A build that deployed nothing neither opens nor ends one.
-     * The answer also gives, by job, the builds from that last successful deployment to the window
-     * not checked against the pattern yet, and when the first of them ended. The job pattern, the
-     * branch pattern and the scope apply first, and only the job of exactly this name when
-     * {@code jobName} is set.
+     * For each job with a build that passed from {@code fromMs} to {@code toMs}, the tracked
+     * builds before the window that can still decide whether a failure was open when it
+     * started: those that started at or after the job's settling success, the last successful
+     * build before {@code fromMs} that was still the newest finished tracked build when it
+     * ended. Only builds that started after it can change anything, so the walk over these
+     * and the builds of the window gives the same recoveries as a walk over the whole
+     * history. Only those jobs, since only a build that passed in the window can end a
+     * failure open at its start. With {@code stagePattern} set the tracked builds are
+     * production deployments, each with its deployment's result, a build that deployed
+     * nothing neither opens nor ends a failure, and the answer also gives, by job, the
+     * builds from the settling success to the window not checked against the pattern yet,
+     * and when the first of them ended. The job pattern, the branch pattern and the scope
+     * apply first, and only the job of exactly this name when {@code jobName} is set.
      */
     public OpenFailures failureStreaksOpenAt(String jobName, long fromMs, long toMs, String jobPattern, JobScope scope,
                                              String branchPattern, String stagePattern) {
         boolean filtered = jobPattern != null && !".*".equals(jobPattern);
         return read(conn -> {
-            StageMarks marks = stageMarks(conn, stagePattern);
+            StageMarks marks = stagePattern == null ? null : stageMarks(conn, stagePattern);
             OpenFailures open = new OpenFailures();
             try (PreparedStatement ps = conn.prepareStatement(
                     failureStreaksOpenAtSql(jobName != null, filtered, scope, branchPattern, marks))) {
@@ -1239,13 +1196,17 @@ public class MetricsStore {
                     ps.setString(index++, jobPattern);
                 }
                 index = scope.bind(ps, index);
-                index = marks.bind(ps, index);
+                index = marks == null ? index : marks.bind(ps, index);
                 ps.setLong(index++, fromMs);
                 if (branchPattern != null) {
                     ps.setString(index++, branchPattern);
                 }
-                index = marks.bind(ps, index);
-                index = marks.bind(ps, index);
+                index = marks == null ? index : marks.bind(ps, index);
+                if (branchPattern != null) {
+                    ps.setString(index++, branchPattern);
+                }
+                index = marks == null ? index : marks.bind(ps, index);
+                index = marks == null ? index : marks.bind(ps, index);
                 ps.setLong(index++, fromMs);
                 if (branchPattern != null) {
                     ps.setString(index, branchPattern);
@@ -1253,14 +1214,16 @@ public class MetricsStore {
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String job = rs.getString(1);
-                        long start = rs.getLong(2);
-                        if (!rs.wasNull()) {
-                            open.starts.put(job, start);
-                        }
-                        long pendingEnd = rs.getLong(3);
-                        if (!rs.wasNull()) {
-                            open.firstPendingEnd.put(job, pendingEnd);
-                            open.pendingBefore.put(job, rs.getInt(4));
+                        long timestamp = rs.getLong(4);
+                        long durationMs = rs.getLong(5);
+                        String result = rs.getString(6);
+                        if (PENDING.equals(result)) {
+                            open.pendingBefore.merge(job, 1, Integer::sum);
+                            open.firstPendingEnd.merge(job, Math.min(timestamp + durationMs, fromMs), Math::min);
+                        } else {
+                            open.before.computeIfAbsent(job, k -> new ArrayList<>())
+                                    .add(new BuildRecord(rs.getLong(2), job, rs.getInt(3), timestamp, durationMs, result,
+                                            null, null));
                         }
                     }
                 }
@@ -1276,39 +1239,35 @@ public class MetricsStore {
 
     /**
      * The query of the method above. The jobs come through idx_builds_timestamp, or
-     * idx_builds_job_time for one job, then each job's last successful deployment before the window
-     * and its builds since then through idx_builds_job_time, each build's stages through
-     * idx_stages_build. The unary plus keeps SQLite off idx_builds_result, and LIMIT -1 keeps the
-     * deployment of each build worked out once rather than once for each column that reads it.
+     * idx_builds_job_time for one job, then each job's settling success before the window
+     * and its tracked builds since then through idx_builds_job_time, each build's stages
+     * through idx_stages_build. The unary plus keeps SQLite off idx_builds_result, and
+     * LIMIT -1 keeps the deployment of each build worked out once rather than once for
+     * each column that reads it.
      */
     static String failureStreaksOpenAtSql(boolean byName, boolean filtered, JobScope scope, String branchPattern,
-                                          StageMarks marks) {
-        return jobsAndStarts(byName, filtered, scope, branchPattern, marks)
-                + " SELECT job_name, MIN(CASE WHEN d = 'FAILURE' THEN timestamp END),"
-                + " MIN(CASE WHEN d = '" + PENDING + "' THEN timestamp + duration_ms END), SUM(d = '" + PENDING + "')"
-                + " FROM (SELECT f.job_name, f.timestamp, f.duration_ms, " + deployedResult("f", marks) + " AS d"
-                + " FROM starts st INNER JOIN builds f ON f.job_name = st.job_name"
+            StageMarks marks) {
+        return jobsAndStarts(byName, filtered, scope, branchPattern, marks, true)
+                + "SELECT job_name, id, build_number, timestamp, duration_ms, d FROM ("
+                + "SELECT f.job_name, f.id, f.build_number, "
+                + (marks == null ? "f.result" : deployedResult("f", marks)) + " AS d, f.timestamp, f.duration_ms"
+                + " FROM starts st JOIN builds f ON f.job_name = st.job_name"
                 + " AND f.timestamp >= st.since AND f.timestamp < ?"
-                + branchCondition("f.branch", branchPattern) + " LIMIT -1)"
-                + " WHERE d IN ('FAILURE', '" + PENDING + "') GROUP BY job_name";
+                + branchCondition("f.branch", branchPattern)
+                + " LIMIT -1) WHERE d IN ('SUCCESS', 'FAILURE', '" + PENDING + "')";
     }
 
     /**
-     * By job, the start of the earliest failed deployment still open as a window starts, and of
-     * the builds from the job's last successful deployment before the window that are not checked
-     * against Production Stage Pattern yet, how many there are and when the first of them ended.
+     * By job, the tracked builds from the job's settling success up to a window, and of the
+     * builds from that settling success that are not checked against Production Stage
+     * Pattern yet, how many there are and when the first of them ended.
      */
     public static final class OpenFailures {
-        private final HashMap<String, Long> starts = new HashMap<>();
         private final HashMap<String, Long> firstPendingEnd = new HashMap<>();
         private final HashMap<String, Integer> pendingBefore = new HashMap<>();
+        private final HashMap<String, List<BuildRecord>> before = new HashMap<>();
 
-        /** By job, when the earliest failed deployment still open began. */
-        public Map<String, Long> starts() {
-            return Collections.unmodifiableMap(starts);
-        }
-
-        /** By job, when the first build not checked yet ended. */
+        /** By job, when the first build not checked yet ended, or the window's start if sooner. */
         public Map<String, Long> firstPendingEnd() {
             return Collections.unmodifiableMap(firstPendingEnd);
         }
@@ -1316,6 +1275,11 @@ public class MetricsStore {
         /** By job, how many builds are not checked yet. */
         public Map<String, Integer> pendingBefore() {
             return Collections.unmodifiableMap(pendingBefore);
+        }
+
+        /** By job, the tracked builds from the settling success up to the window. */
+        public Map<String, List<BuildRecord>> before() {
+            return before;
         }
     }
 
@@ -1967,7 +1931,7 @@ public class MetricsStore {
      */
     static String leadTimesSql(boolean byName, boolean filtered, JobScope scope, String branchPattern,
                                StageMarks match) {
-        return jobsAndStarts(byName, filtered, scope, branchPattern, match)
+        return jobsAndStarts(byName, filtered, scope, branchPattern, match, false)
                 + " SELECT b.job_name, b.timestamp, b.duration_ms, "
                 + (match == null ? "b.result" : deployedResult("b", match))
                 + ","
@@ -1979,12 +1943,30 @@ public class MetricsStore {
     }
 
     /**
+     * A success settles a job when no newer tracked build had finished before it ended: it was the
+     * newest finished build at that moment, so older builds finishing after it change nothing and
+     * the walk can start there. Only newer builds starting while it ran can unsettle it, which
+     * bounds this check by its own run.
+     */
+    private static String settlingCondition(String branchPattern, StageMarks match) {
+        return " AND NOT EXISTS (SELECT 1 FROM builds n WHERE n.job_name = s.job_name"
+                + " AND n.timestamp >= s.timestamp AND n.timestamp < s.timestamp + s.duration_ms"
+                + " AND (n.timestamp > s.timestamp OR n.build_number > s.build_number)"
+                + " AND n.timestamp + n.duration_ms < s.timestamp + s.duration_ms"
+                + branchCondition("n.branch", branchPattern)
+                + (match == null ? " AND +n.result IN ('SUCCESS', 'FAILURE')"
+                        : " AND " + deployedResult("n", match) + " IN ('SUCCESS', 'FAILURE')")
+                + ")";
+    }
+
+    /**
      * The jobs with a success in the window, or with {@code match} set a successful production
      * deployment, and for each the start of its last one before the window, as {@code jobs} and
-     * {@code starts}. Lead time and the failures open at the start of the window both begin here.
+     * {@code starts}, or of its settling success when {@code settling} is set. Lead time and
+     * the failures open at the start of the window both begin here.
      */
     private static String jobsAndStarts(boolean byName, boolean filtered, JobScope scope, String branchPattern,
-                                        StageMarks match) {
+            StageMarks match, boolean settling) {
         return "WITH jobs AS (SELECT DISTINCT job_name FROM builds WHERE "
                 + (byName ? "job_name = ? AND " : "")
                 + "timestamp BETWEEN ? AND ?" + succeeded("result", match)
@@ -1996,6 +1978,7 @@ public class MetricsStore {
                 + " WHERE s.job_name = j.job_name AND s.timestamp < ?" + succeeded("s.result", match)
                 + branchCondition("s.branch", branchPattern)
                 + deployedSuccessfully("s", match)
+                + (settling ? settlingCondition(branchPattern, match) : "")
                 + " ORDER BY s.timestamp DESC LIMIT 1), " + Long.MIN_VALUE + ") AS since FROM jobs j)";
     }
 
