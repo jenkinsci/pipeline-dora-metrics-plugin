@@ -205,8 +205,14 @@ public class DoraApiAction implements RootAction {
         json.put("flakiest", rankingsToJson(topVisible(ranker.flakiestPipelines(fromMs, toMs, Integer.MAX_VALUE), jenkins, limit)));
         // against the period of the same length just before this one
         long previousFrom = fromMs - (toMs - fromMs);
-        json.put("most_improved", rankingsToJson(topVisible(
-                ranker.mostImproved(fromMs, toMs, previousFrom, fromMs, Integer.MAX_VALUE), jenkins, limit)));
+        JSONArray improved = rankingsToJson(topVisible(
+                ranker.mostImproved(fromMs, toMs, previousFrom, fromMs, Integer.MAX_VALUE), jenkins, limit));
+        // the ranker keeps the gain positive to sort on, so negate it to match the text in value
+        for (int i = 0; i < improved.size(); i++) {
+            JSONObject row = improved.getJSONObject(i);
+            row.put("raw_value", -row.getDouble("raw_value"));
+        }
+        json.put("most_improved", improved);
         return json;
     }
 
