@@ -71,8 +71,40 @@ class DoraApiActionTest {
         });
     }
 
+    @Test
+    void eachRankingRowHasItsNumberInRawValue() throws Exception {
+        MetricsStore.setInstance(null);
+        j.createFreeStyleProject("app");
+        MetricsStore store = MetricsStore.getInstance();
+        long day = 86_400_000L;
+        long now = System.currentTimeMillis();
+
+        store.insertBuild("app", 1, now - 40 * day, 100_000L, "SUCCESS", "SCM", "main");
+        store.insertBuild("app", 2, now - 3 * day, 80_500L, "SUCCESS", "SCM", "main");
+        long third = store.insertBuild("app", 3, now - 2 * day, 80_500L, "SUCCESS", "SCM", "main");
+        long fourth = store.insertBuild("app", 4, now - 1 * day, 80_500L, "FAILURE", "SCM", "main");
+
+        store.insertStage(third, "deploy", 10_000L, "SUCCESS");
+        store.insertStage(fourth, "deploy", 60_000L, "FAILURE");
+
+        JSONObject pipelines = api("dora-api/pipelines?days=30");
+        assertEquals(-19.5, pipelines.getJSONArray("most_improved").getJSONObject(0).getDouble("raw_value"), 0.01);
+        assertEquals(80_500, pipelines.getJSONArray("slowest").getJSONObject(0).getDouble("raw_value"), 0.01);
+        assertEquals(33.33, pipelines.getJSONArray("most_failing").getJSONObject(0).getDouble("raw_value"), 0.01);
+        assertEquals(50, pipelines.getJSONArray("flakiest").getJSONObject(0).getDouble("raw_value"), 0.01);
+
+        JSONObject stages = api("dora-api/stages?days=30");
+        assertEquals(35_000, stages.getJSONArray("slowest").getJSONObject(0).getDouble("raw_value"), 0.01);
+        assertEquals(50, stages.getJSONArray("most_failing").getJSONObject(0).getDouble("raw_value"), 0.01);
+    }
+
     private JSONObject overview() throws Exception {
         return JSONObject.fromObject(j.createWebClient().goTo("dora-api/overview?days=7", "application/json")
+                .getWebResponse().getContentAsString());
+    }
+
+    private JSONObject api(String path) throws Exception {
+        return JSONObject.fromObject(j.createWebClient().goTo(path, "application/json")
                 .getWebResponse().getContentAsString());
     }
 
