@@ -7,11 +7,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.jvnet.hudson.test.LogRecorder;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.logging.Level;
 
 class MetricsStoreTest {
 
@@ -288,5 +290,28 @@ class MetricsStoreTest {
         // ...and a real name alongside an unusable one still excludes that job.
         assertEquals(0, store.countTotalBuilds(from, to, ".*",
                 new HashSet<>(Arrays.asList("only", null))));
+    }
+
+    @Test
+    void cleanupLogsDeletedCountOnlyWhenBuildsDeleted() {
+        long now = System.currentTimeMillis();
+        long cutoff = now - 365 * 86400000L;
+        long oldTime = now - 400 * 86400000L;
+
+        store.insertBuild("recent-job", 1, now, 1000, "SUCCESS", "USER", null);
+
+        try (LogRecorder logs = new LogRecorder().record(MetricsStore.class, Level.INFO).capture(10)) {
+            store.cleanup(cutoff);
+            assertTrue(logs.getMessages().stream().noneMatch(m -> m.contains("deleted ")), logs.getMessages().toString());
+
+            store.insertBuild("old-job-1", 1, oldTime, 1000, "SUCCESS", "USER", null);
+            store.insertBuild("old-job-2", 2, oldTime - 1000, 1000, "SUCCESS", "USER", null);
+
+            store.cleanup(cutoff);
+            assertTrue(
+                logs.getMessages().stream().anyMatch(m -> m.contains("deleted 2 builds older than Data Retention")),
+                logs.getMessages().toString()
+            );
+        }
     }
 }

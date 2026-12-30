@@ -50,4 +50,14 @@ class JobRenameListenerTest {
 
         assertTrue(logs.getMessages().stream().noneMatch(m -> m.contains("renamed job data")), logs.getMessages().toString());
     }
+
+    @Test
+    void aRenameWithNoStoredBuildsIsNotLogged() {
+        MetricsStore store = TestStores.at(dir);
+        MetricsStore.setInstance(store);
+
+        new JobRenameListener().onLocationChanged(null, "missing-old", "missing-new");
+
+        assertTrue(logs.getMessages().stream().noneMatch(m -> m.contains("renamed job data")), logs.getMessages().toString());
+    }
 }
