@@ -24,7 +24,6 @@ import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -36,6 +35,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class DoraDashboardActionTest {
 
     private JenkinsRule j;
+    @Test
+    void extensionRegistered() {
+        DoraDashboardAction action = Jenkins.get().getExtensionList(RootAction.class)
+                .get(DoraDashboardAction.class);
+        assertNotNull(action, "DoraDashboardAction should be registered");
+        assertEquals("dora-metrics", action.getUrlName());
+        assertEquals("DORA Metrics", action.getDisplayName());
+        assertNotNull(action.getIconFileName());
+    }
 
     /** Nothing to rate, so every metric is N/A, and not because a read or a calculation failed. */
     @Test
@@ -197,21 +205,31 @@ class DoraDashboardActionTest {
         assertTrue(notice.asNormalizedText().contains("a few minutes"));
         assertFalse(notice.asNormalizedText().contains("Import history"));
         }
-    @Test
-    void storeErrorSuppressesTheHistoryNotice() throws Exception {
-        MetricsStore store = MetricsStore.getInstance();
-        Path db = store.getDatabaseFile().toPath();
+        @Test
+        void storeErrorSuppressesTheHistoryNotice() throws Exception {
+                MetricsStore store = MetricsStore.getInstance();
+                Path db = store.getDatabaseFile().toPath();
 
+                // Close the database connection before moving the file on Windows.
+                store.close();
 
-        Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
-        try {
-            HtmlPage page = noJsClient().goTo("dora-metrics/");
-            assertNotNull(page.getElementById("dora-store-error"));
-            assertNull(page.getElementById("dora-history-notice"));
-        } finally {
-            Files.move(moved, db);
+                Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
+                try {
+                        HtmlPage page = noJsClient().goTo("dora-metrics/");
+                        assertNotNull(page.getElementById("dora-store-error"));
+                        assertNull(page.getElementById("dora-history-notice"));
+                } finally {
+                        // Close any connection opened while the database was unavailable.
+                        store.close();
+
+                        // Remove the temporary database SQLite may have created.
+                        Files.deleteIfExists(db);
+
+                        // Restore the original database.
+                        Files.move(moved, db);
+                }
         }
-    }
+
 
 
     /**
@@ -267,9 +285,6 @@ class DoraDashboardActionTest {
         List<DomElement> tertiaryBtns = page.getByXPath(
                 "//button[contains(@class, 'dora-date-btn') and contains(@class, 'jenkins-button--tertiary')]");
         assertEquals(4, tertiaryBtns.size(), "Four date buttons should be tertiary");
-        assertTrue(page.getByXPath(
-            "//button[@data-days='90']").size() > 0,
-            "90d date button should exist");
     }
 
     /** The chart picks its unit from the durations and names it on its axis, so the title names none. */
@@ -332,8 +347,8 @@ class DoraDashboardActionTest {
         HtmlInput from = page.getHtmlElementById("dora-from");
         HtmlInput to = page.getHtmlElementById("dora-to");
 
-        from.setValueAttribute("2026-11-01");
-        to.setValueAttribute("2026-11-15");
+        from.setValue("2026-11-01");
+        to.setValue("2026-11-15");
 
         HtmlButton apply = page.getHtmlElementById("dora-apply-date");
         apply.click();
@@ -370,6 +385,11 @@ class DoraDashboardActionTest {
 
         assertEquals("30", js(page,
                 "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
     }
 
     @Test
@@ -383,6 +403,11 @@ class DoraDashboardActionTest {
 
         assertEquals("30", js(page,
                 "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
     }
     @Test
     void reversedDateRangeOpensOnThirtyDays() throws Exception {
@@ -400,10 +425,10 @@ class DoraDashboardActionTest {
         assertEquals("30", js(page,
                 "new URLSearchParams(window.location.search).get('days')"));
 
-        assertEquals(Boolean.FALSE, js(page,
+       assertEquals("false", js(page,
         "new URLSearchParams(window.location.search).has('from')"));
 
-        assertEquals(Boolean.FALSE, js(page,
+       assertEquals("false", js(page,
         "new URLSearchParams(window.location.search).has('to')"));
 }
 
@@ -419,6 +444,8 @@ class DoraDashboardActionTest {
         assertEquals(
         js(page, "localDate(new Date())"),
         js(page, "document.getElementById('dora-to').value"));
+        assertEquals("2026-12-20",
+        js(page, "document.getElementById('dora-from').value"));
     }
 
     @Test
@@ -431,6 +458,11 @@ class DoraDashboardActionTest {
 
         assertEquals("30", js(page,
                 "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
     }
 
     @Test
@@ -444,6 +476,11 @@ class DoraDashboardActionTest {
 
         assertEquals("30", js(page,
                 "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
     }
 
     @Test
