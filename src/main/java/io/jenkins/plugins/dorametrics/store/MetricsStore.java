@@ -1286,8 +1286,8 @@ public class MetricsStore {
     /**
      * By job, the tracked builds that start after {@code toMs} and finish no later than that
      * job's horizon in {@code horizons}: the builds after the end of a period that can still
-     * decide whether a build of the period fixed anything, since one that finishes after
-     * every build of the period decides nothing in it. One query for all the jobs, each
+     * decide whether a successful build of the period fixed anything, since one that finishes
+     * after every successful build of the period decides nothing in it. One query for all the jobs, each
      * searched through idx_builds_job_time. With {@code stagePattern} set the tracked builds
      * are production deployments, each with its deployment's result, and a build not checked
      * against the pattern yet comes back as PENDING. The branch pattern and the scope apply

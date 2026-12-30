@@ -324,15 +324,14 @@ class TimeToRestoreOverlapTest {
             }
             long firstPendingEnd = Long.MAX_VALUE;
             if (stageMode) {
-                // the latest end of a tracked build of the period that finishes after it:
+                // the latest end of a successful build of the period that finishes after it:
                 // a build not checked yet after the period counts only when it ends by then
                 long horizon = Long.MIN_VALUE;
                 for (RandomBuild b : jobBuilds) {
                     String counted = counted(b, stageMode);
                     long end = b.start() + b.duration();
                     if (b.start() >= from && b.start() <= to && end > to
-                            && ("SUCCESS".equals(counted) || "FAILURE".equals(counted)
-                                    || MetricsStore.PENDING.equals(counted))) {
+                            && "SUCCESS".equals(counted)) {
                         horizon = Math.max(horizon, end);
                     }
                 }

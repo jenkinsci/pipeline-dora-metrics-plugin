@@ -361,7 +361,7 @@ public class DoraCalculator {
      * in the window is left out.
      * A build that starts after the window can still finish before a build of the window
      * and decide whether that one fixed anything, so the tracked builds after the window
-     * that finish no later than the last tracked build of the window are walked too, here
+     * that finish no later than the last successful build of the window are walked too, here
      * only, where they can move the newest success or failure but never count as a fix:
      * a recovery is counted only when its fixing build started inside the window. That
      * gives the same recoveries wherever the window ends, as at its start. One of those
@@ -376,13 +376,13 @@ public class DoraCalculator {
                 branchPattern(), stagePattern);
         open.pendingBefore().forEach((job, pending) -> pendingBefore.merge(job, pending, Math::max));
         Map<String, Long> pendingEnds = open.firstPendingEnd();
-        // per job, the latest end of a tracked build of the window that finishes after it:
-        // a build after the window that finishes later than that decides nothing in it
+        // per job, the latest end of a successful build of the window that finishes after it:
+        // only a pass can be decided by a later build, so a build after the window that
+        // finishes later than that decides nothing in it
         Map<String, Long> horizons = new java.util.HashMap<>();
         for (BuildRecord build : builds) {
             long end = build.timestamp + build.durationMs;
-            if (end > toMs && (build.isSuccess() || build.isFailure()
-                    || MetricsStore.PENDING.equals(build.result))) {
+            if (end > toMs && build.isSuccess()) {
                 horizons.merge(build.jobName, end, Math::max);
             }
         }

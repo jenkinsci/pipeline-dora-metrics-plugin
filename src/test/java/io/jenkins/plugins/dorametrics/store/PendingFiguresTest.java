@@ -771,7 +771,7 @@ class PendingFiguresTest {
     }
 
     /**
-     * The latest end of a tracked deployment of the period that finishes after it, or
+     * The latest end of a successful deployment of the period that finishes after it, or
      * {@code Long.MIN_VALUE} when none does: a build after the period that finishes later
      * than that decides nothing in it.
      */
@@ -780,8 +780,7 @@ class PendingFiguresTest {
         for (Build b : builds) {
             String d = dep.apply(b);
             long end = b.start() + b.duration();
-            if (b.start() >= from && b.start() <= to && end > to
-                    && ("SUCCESS".equals(d) || "FAILURE".equals(d) || MetricsStore.PENDING.equals(d))) {
+            if (b.start() >= from && b.start() <= to && end > to && "SUCCESS".equals(d)) {
                 horizon = Math.max(horizon, end);
             }
         }
