@@ -2374,7 +2374,7 @@ public class MetricsStore {
                         + commits + " orphaned commit rows");
             }
         }
-            return deletedBuilds;
+        return deletedBuilds;
     }
 
     // === Record types ===
