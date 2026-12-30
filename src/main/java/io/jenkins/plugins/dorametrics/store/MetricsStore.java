@@ -2332,13 +2332,12 @@ public class MetricsStore {
 
     public void cleanup(long retainAfterTimestamp) {
         try {
-            write(conn -> {
-                deleteOlderThan(conn, retainAfterTimestamp);
-                return null;
-            });
+            int deleted = write(conn -> deleteOlderThan(conn, retainAfterTimestamp));
             // the answers of names only the deleted rows had can go
             classifier.rowsDeleted();
-            LOGGER.info("Pipeline DORA Metrics: old data cleaned up");
+            if (deleted > 0) {
+                LOGGER.info("Pipeline DORA Metrics: deleted " + deleted + " builds older than Data Retention");
+            }
         } catch (SQLException e) {
             logFailedWrite("Failed to cleanup old metrics", e);
         }
