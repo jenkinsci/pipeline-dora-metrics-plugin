@@ -493,6 +493,7 @@ class PendingFiguresTest {
                         long[] countsNow = counts(ofJob, now, buildIds, from, to);
                         long[] countsTruth = counts(ofJob, truth, buildIds, from, to);
                         long before = pendingBefore(ofJob, now, buildIds, from, to);
+                        long after = pendingAfter(ofJob, now, buildIds, from, to);
 
                         MetricsStore.LeadTimes read = store.leadTimesOfJob(job, from, to, ".*", ALL, null, pattern);
                         List<String> shown = new ArrayList<>();
@@ -528,9 +529,9 @@ class PendingFiguresTest {
                             tally.wrong.add(where + ": recoveries " + restoresShown + " are not all there once all is checked, "
                                     + restoresTruth);
                         }
-                        if (recovery.pendingBuilds() != countsNow[3] + before) {
+                        if (recovery.pendingBuilds() != countsNow[3] + before + after) {
                             tally.wrong.add(where + ": recovery alone notes " + recovery.pendingBuilds() + " pending, the walk gives "
-                                    + countsNow[3] + " and " + before + " before the period");
+                                    + countsNow[3] + ", " + before + " before the period and " + after + " after it");
                         }
                         if (pending == 0 && !restoresShown.equals(restoresTruth)) {
                             tally.wrong.add(where + ": nothing pending, yet recoveries " + restoresShown + " are not " + restoresTruth);
@@ -716,9 +717,10 @@ class PendingFiguresTest {
         }
         Long failureStart = null;
         Comparator<Build> oldestFirst = Comparator.comparingLong(Build::start).thenComparingInt(Build::number);
+        long horizon = horizon(builds, dep, from, to);
         List<Build> window = new ArrayList<>();
         for (Build b : deployments) {
-            if (b.start() <= to) {
+            if (b.start() <= to || (b.start() <= horizon && end.apply(b) <= horizon)) {
                 window.add(b);
             }
         }
@@ -753,6 +755,9 @@ class PendingFiguresTest {
         for (Build b : builds) {
             if (b.start() >= since && b.start() <= to && MetricsStore.PENDING.equals(dep.apply(b))) {
                 firstPendingEnd = Math.min(firstPendingEnd, ownEnd || b.start() >= from ? end.apply(b) : Math.min(end.apply(b), from));
+            } else if (b.start() > to && b.start() <= horizon && end.apply(b) <= horizon
+                    && MetricsStore.PENDING.equals(dep.apply(b))) {
+                firstPendingEnd = Math.min(firstPendingEnd, end.apply(b));
             }
         }
         List<String> kept = new ArrayList<>();
@@ -763,6 +768,40 @@ class PendingFiguresTest {
         }
         kept.sort(null);
         return kept;
+    }
+
+    /**
+     * The latest end of a successful deployment of the period that finishes after it, or
+     * {@code Long.MIN_VALUE} when none does: a build after the period that finishes later
+     * than that decides nothing in it.
+     */
+    private static long horizon(List<Build> builds, java.util.function.Function<Build, String> dep, long from, long to) {
+        long horizon = Long.MIN_VALUE;
+        for (Build b : builds) {
+            String d = dep.apply(b);
+            long end = b.start() + b.duration();
+            if (b.start() >= from && b.start() <= to && end > to && "SUCCESS".equals(d)) {
+                horizon = Math.max(horizon, end);
+            }
+        }
+        return horizon;
+    }
+
+    /**
+     * The builds not checked yet after the period that finish no later than its horizon,
+     * since one of those can still decide whether a build of the period fixed anything.
+     */
+    private static long pendingAfter(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from, long to) {
+        java.util.function.Function<Build, String> dep = b -> deployed.get(ids.get(b.job() + "#" + b.number()));
+        long horizon = horizon(builds, dep, from, to);
+        long pending = 0;
+        for (Build b : builds) {
+            if (b.start() > to && b.start() <= horizon && b.start() + b.duration() <= horizon
+                    && MetricsStore.PENDING.equals(dep.apply(b))) {
+                pending++;
+            }
+        }
+        return pending;
     }
 
     /**

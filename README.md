@@ -147,7 +147,10 @@ They are left out of every figure, so counts may be low, and rates and times cov
 builds of the period, `pending_builds` counts a job's builds since its settling successful deployment before the period
 when the job has a successful deployment in it. That is the last successful deployment before the period that was still
 the newest finished deployment when it ended, so no newer deployment had already finished; only builds that started
-after it can change a recovery in the period. A lead time after a build that is not checked yet is left out, since that
+after it can change a recovery in the period. `pending_builds` also counts a job's builds after the period that
+finish no later than a successful deployment of the period, since one of those can still decide whether that
+deployment fixed anything, and a
+recovery it could change is left out. A lead time after a build that is not checked yet is left out, since that
 build may have deployed the commits. A recovery after a build that is not checked yet is left out too, since that build
 may have started or ended a failure. `stage_names_pending` is true when there are any.
 

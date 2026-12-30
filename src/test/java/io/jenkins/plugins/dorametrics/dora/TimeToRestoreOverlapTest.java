@@ -74,12 +74,16 @@ class TimeToRestoreOverlapTest {
     }
 
     private DoraCalculator.DoraMetric mttr(long fromMs, boolean stageMode) {
+        return mttr(fromMs, to, stageMode);
+    }
+
+    private DoraCalculator.DoraMetric mttr(long fromMs, long toMs, boolean stageMode) {
         DoraCalculator calculator = new DoraCalculator(store, null, Collections.emptySet());
         if (stageMode) {
             calculator = calculator.countingStagesOf("Deploy");
             ProbeBuilds.classifyNow(store, "Deploy");
         }
-        return calculator.medianTimeToRestore(fromMs, to, ".*");
+        return calculator.medianTimeToRestore(fromMs, toMs, ".*");
     }
 
     private void deployment(long startMin, long durationMin, String result) {
@@ -194,6 +198,70 @@ class TimeToRestoreOverlapTest {
         }
     }
 
+    /**
+     * #3 starts after the period ends at midnight and fails before the older #2 passes, so #2
+     * fixes nothing. The period that ends at midnight shows no recovery, as the longer one does.
+     * Times are minutes from 02:00: #1 22:45 to 23:15, #2 23:45 to 00:45, #3 00:15 to 00:25.
+     */
+    @Test
+    void aFailureAfterThePeriodEndThatFinishesFirstLeavesNoRecovery() throws Exception {
+        for (boolean stageMode : new boolean[] {false, true}) {
+            setUp();
+            if (stageMode) {
+                deployment(1245, 30, "FAILURE");
+                deployment(1305, 60, "SUCCESS");
+                deployment(1335, 10, "FAILURE");
+            } else {
+                build(1245, 30, "FAILURE");
+                build(1305, 60, "SUCCESS");
+                build(1335, 10, "FAILURE");
+            }
+            assertEquals("N/A", mttr(from, to, stageMode).displayValue, "stageMode=" + stageMode);
+            assertEquals("N/A", mttr(from, to + 24 * HOUR, stageMode).displayValue, "stageMode=" + stageMode);
+        }
+    }
+
+    /**
+     * The same builds with #3 passing: #3 is the fix, a recovery of 100 minutes starting on the
+     * second day. The period that ends at midnight has no recovery, not the 120 minutes of #2.
+     */
+    @Test
+    void aPassAfterThePeriodEndThatFinishesFirstIsTheFixInTheLongerPeriodOnly() throws Exception {
+        for (boolean stageMode : new boolean[] {false, true}) {
+            setUp();
+            if (stageMode) {
+                deployment(1245, 30, "FAILURE");
+                deployment(1305, 60, "SUCCESS");
+                deployment(1335, 10, "SUCCESS");
+            } else {
+                build(1245, 30, "FAILURE");
+                build(1305, 60, "SUCCESS");
+                build(1335, 10, "SUCCESS");
+            }
+            assertEquals("N/A", mttr(from, to, stageMode).displayValue, "stageMode=" + stageMode);
+            assertEquals(100 * MIN, mttr(from, to + 24 * HOUR, stageMode).rawValue, 1.0, "stageMode=" + stageMode);
+        }
+    }
+
+    /**
+     * #3 starts after the period ends and is not checked against the pattern yet, and it ends
+     * before #2 does, so it could decide whether #2 fixed anything: the recovery is left out
+     * and #3 counts in pending_builds. #4 is not checked yet either, but it ends after #2, so
+     * it decides nothing in the period and does not count.
+     */
+    @Test
+    void aBuildNotCheckedAfterThePeriodEndLeavesOutTheRecoveryItCouldChange() throws Exception {
+        deployment(1245, 30, "FAILURE");
+        deployment(1305, 60, "SUCCESS");
+        // recorded last, as an import adds them, so the check has not reached them
+        deployment(1335, 10, "FAILURE");
+        deployment(1340, 100, "FAILURE");
+        ProbeBuilds.classifyUpTo(store, "Deploy", 2);
+        DoraCalculator calculator = new DoraCalculator(store, null, Collections.emptySet()).countingStagesOf("Deploy");
+        assertEquals("N/A", calculator.medianTimeToRestore(from, to, ".*").displayValue);
+        assertEquals(1, calculator.pendingBuilds(), "only the build that could decide counts");
+    }
+
     /** One build of a random history, with the result of its Deploy stage. */
     private record RandomBuild(String job, int number, long start, long duration, String result,
                                String stageResult, String branch, boolean pending) {}
@@ -256,6 +324,17 @@ class TimeToRestoreOverlapTest {
             }
             long firstPendingEnd = Long.MAX_VALUE;
             if (stageMode) {
+                // the latest end of a successful build of the period that finishes after it:
+                // a build not checked yet after the period counts only when it ends by then
+                long horizon = Long.MIN_VALUE;
+                for (RandomBuild b : jobBuilds) {
+                    String counted = counted(b, stageMode);
+                    long end = b.start() + b.duration();
+                    if (b.start() >= from && b.start() <= to && end > to
+                            && "SUCCESS".equals(counted)) {
+                        horizon = Math.max(horizon, end);
+                    }
+                }
                 for (RandomBuild b : jobBuilds) {
                     if (!b.pending()) {
                         continue;
@@ -264,6 +343,8 @@ class TimeToRestoreOverlapTest {
                         firstPendingEnd = Math.min(firstPendingEnd, b.start() + b.duration());
                     } else if (b.start() < from && b.start() >= settling) {
                         firstPendingEnd = Math.min(firstPendingEnd, Math.min(b.start() + b.duration(), from));
+                    } else if (b.start() > to && b.start() <= horizon && b.start() + b.duration() <= horizon) {
+                        firstPendingEnd = Math.min(firstPendingEnd, b.start() + b.duration());
                     }
                 }
             }
@@ -342,6 +423,18 @@ class TimeToRestoreOverlapTest {
                 }
             }
             periodStarts.add(starts.get(starts.size() - 1) + 30 * MIN);
+            // periods that also end between builds, from before every build, so where a
+            // period ends is walked the same way as where it starts
+            List<long[]> periodBounds = new ArrayList<>();
+            for (long periodStart : periodStarts) {
+                periodBounds.add(new long[] {periodStart, to});
+            }
+            for (int i = 0; i < starts.size(); i++) {
+                periodBounds.add(new long[] {t - HOUR, starts.get(i)});
+                if (i + 1 < starts.size() && starts.get(i + 1) - starts.get(i) > 1) {
+                    periodBounds.add(new long[] {t - HOUR, (starts.get(i) + starts.get(i + 1)) / 2});
+                }
+            }
             for (boolean stageMode : new boolean[] {false, true}) {
                 setUp();
                 // builds not checked yet are recorded last, as an import adds them
@@ -364,11 +457,11 @@ class TimeToRestoreOverlapTest {
                     ProbeBuilds.classifyUpTo(store, "Deploy", checked);
                     calculator = calculator.countingStagesOf("Deploy");
                 }
-                for (long periodStart : periodStarts) {
+                for (long[] bounds : periodBounds) {
                     periods++;
-                    List<String> expected = referenceRestores(builds, stageMode, periodStart, to);
+                    List<String> expected = referenceRestores(builds, stageMode, bounds[0], bounds[1]);
                     List<String> actual = new ArrayList<>();
-                    for (long[] restore : calculator.restoreTimes(periodStart, to, ".*")) {
+                    for (long[] restore : calculator.restoreTimes(bounds[0], bounds[1], ".*")) {
                         actual.add(restore[0] + ":" + restore[1]);
                     }
                     Collections.sort(actual);
@@ -376,7 +469,8 @@ class TimeToRestoreOverlapTest {
                         wrong++;
                         if (firstWrong.size() < 5) {
                             firstWrong.add("history=" + history + " stageMode=" + stageMode
-                                    + " periodStart=" + periodStart + " expected " + expected + " but was " + actual);
+                                    + " periodStart=" + bounds[0] + " periodEnd=" + bounds[1]
+                                    + " expected " + expected + " but was " + actual);
                         }
                     }
                 }
