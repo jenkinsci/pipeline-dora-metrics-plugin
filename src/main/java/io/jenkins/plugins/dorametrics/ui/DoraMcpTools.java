@@ -122,6 +122,8 @@ public class DoraMcpTools implements McpServerExtension {
                     + "flakiest is by how often the result flipped from one build to the next, among jobs with "
                     + "at least 3 finished builds. most_improved compares the average duration with the period of "
                     + "the same length just before, and shows the change as a negative percent. "
+                    + "raw_value is the same figure as a number, in milliseconds in slowest and in percent in the "
+                    + "others, negative in most_improved. "
                     + "With Show Deleted Pipelines in Rankings on, an administrator also gets deleted jobs. Only "
                     + "their rows have deleted true and deleted_at, the time in milliseconds when the plugin set "
                     + "the history aside, usually the deletion. Their job name works in getDoraTrends. "
@@ -145,6 +147,8 @@ public class DoraMcpTools implements McpServerExtension {
                     + "that failed, over a period, each with up to limit stages from the jobs you can read. "
                     + "Runs that were aborted or not built are left out, and most_failing lists only stages "
                     + "that failed. "
+                    + "raw_value is the average duration in milliseconds in slowest and the percent that failed in "
+                    + "most_failing. "
                     + "Stages are grouped by name across jobs, so one row can hold the stages of several jobs. "
                     + "A stage name longer than " + MAX_STAGE_NAME + " characters is cut and ends in an ellipsis. "
                     + "Same JSON as GET /dora-api/stages otherwise." + UNREADABLE + AUTHORED,

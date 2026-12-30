@@ -2281,7 +2281,7 @@ public class MetricsStore {
      * detached first, in the same transaction, instead of being merged into this
      * job's history or making the rename fail on the unique key.
      *
-     * @return whether the rename went through; a failed one is rolled back and logged here
+     * @return whether any builds for {@code oldName} moved to {@code newName}; a failed rename is rolled back and logged here
      */
     public boolean renameJob(String oldName, String newName) {
         long now = System.currentTimeMillis();
@@ -2316,7 +2316,7 @@ public class MetricsStore {
                 // the new names have no answer for Production Stage Pattern yet
                 classifier.jobsRenamed();
             }
-            return true;
+            return moved > 0;
         } catch (SQLException e) {
             logFailedWrite("Failed to rename job: " + oldName + " -> " + newName, e);
             return false;
@@ -2401,19 +2401,18 @@ public class MetricsStore {
 
     public void cleanup(long retainAfterTimestamp) {
         try {
-            write(conn -> {
-                deleteOlderThan(conn, retainAfterTimestamp);
-                return null;
-            });
+            int deleted = write(conn -> deleteOlderThan(conn, retainAfterTimestamp));
             // the answers of names only the deleted rows had can go
             classifier.rowsDeleted();
-            LOGGER.info("Pipeline DORA Metrics: old data cleaned up");
+            if (deleted > 0) {
+                LOGGER.info("Pipeline DORA Metrics: deleted " + deleted + " builds older than Data Retention");
+            }
         } catch (SQLException e) {
             logFailedWrite("Failed to cleanup old metrics", e);
         }
     }
 
-    private static void deleteOlderThan(Connection conn, long retainAfterTimestamp) throws SQLException {
+    private static int deleteOlderThan(Connection conn, long retainAfterTimestamp) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
                 "DELETE FROM commits WHERE build_id IN (SELECT id FROM builds WHERE timestamp < ?)")) {
             ps.setLong(1, retainAfterTimestamp);
@@ -2424,10 +2423,11 @@ public class MetricsStore {
             ps.setLong(1, retainAfterTimestamp);
             ps.executeUpdate();
         }
+        int deletedBuilds;
         try (PreparedStatement ps = conn.prepareStatement(
                 "DELETE FROM builds WHERE timestamp < ?")) {
             ps.setLong(1, retainAfterTimestamp);
-            ps.executeUpdate();
+            deletedBuilds = ps.executeUpdate();
         }
 
         // Rows whose build is gone entirely. Retention looks children up through their
@@ -2443,6 +2443,7 @@ public class MetricsStore {
                         + commits + " orphaned commit rows");
             }
         }
+        return deletedBuilds;
     }
 
     // === Record types ===
