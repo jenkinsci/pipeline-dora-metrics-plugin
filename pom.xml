@@ -167,39 +167,6 @@
         </pluginManagement>
         <plugins>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                <configuration>
-                    <annotationProcessorPaths>
-                        <path>
-                            <groupId>net.java.sezpoz</groupId>
-                            <artifactId>sezpoz</artifactId>
-                        </path>
-                        <path>
-                            <groupId>org.jenkins-ci</groupId>
-                            <artifactId>annotation-indexer</artifactId>
-                        </path>
-                        <path>
-                            <groupId>org.jenkins-ci</groupId>
-                            <artifactId>core-annotation-processors</artifactId>
-                            <version>59.ve181f58722c6</version>
-                        </path>
-                        <path>
-                            <groupId>org.kohsuke</groupId>
-                            <artifactId>windows-package-checker</artifactId>
-                        </path>
-                        <path>
-                            <groupId>org.kohsuke.metainf-services</groupId>
-                            <artifactId>metainf-services</artifactId>
-                        </path>
-                        <path>
-                            <groupId>org.kohsuke.stapler</groupId>
-                            <artifactId>stapler</artifactId>
-                        </path>
-                    </annotationProcessorPaths>
-                </configuration>
-            </plugin>
-            <plugin>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <systemPropertyVariables>

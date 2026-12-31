@@ -207,27 +207,15 @@ class DoraDashboardActionTest {
         }
         @Test
         void storeErrorSuppressesTheHistoryNotice() throws Exception {
-                MetricsStore store = MetricsStore.getInstance();
-                Path db = store.getDatabaseFile().toPath();
-
-                // Close the database connection before moving the file on Windows.
-                store.close();
-
-                Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
-                try {
-                        HtmlPage page = noJsClient().goTo("dora-metrics/");
-                        assertNotNull(page.getElementById("dora-store-error"));
-                        assertNull(page.getElementById("dora-history-notice"));
-                } finally {
-                        // Close any connection opened while the database was unavailable.
-                        store.close();
-
-                        // Remove the temporary database SQLite may have created.
-                        Files.deleteIfExists(db);
-
-                        // Restore the original database.
-                        Files.move(moved, db);
-                }
+            Path db = MetricsStore.getInstance().getDatabaseFile().toPath();
+            Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
+            try {
+                HtmlPage page = noJsClient().goTo("dora-metrics/");
+                assertNotNull(page.getElementById("dora-store-error"));
+                assertNull(page.getElementById("dora-history-notice"));
+            } finally {
+                Files.move(moved, db);
+            }
         }
 
 
@@ -357,7 +345,7 @@ class DoraDashboardActionTest {
         assertEquals("2026-11-01", js(page,
                 "new URLSearchParams(window.location.search).get('from')"));
         assertEquals("2026-11-15", js(page,
-                "new URLSearchParams(window.location.search).get('to')"));  
+                "new URLSearchParams(window.location.search).get('to')"));
         page = (HtmlPage) page.refresh();
         wc.waitForBackgroundJavaScript(10_000);
 
@@ -409,28 +397,24 @@ class DoraDashboardActionTest {
         assertEquals("false", js(page,
                 "new URLSearchParams(window.location.search).has('from')"));
     }
-    @Test
-    void reversedDateRangeOpensOnThirtyDays() throws Exception {
-        WebClient wc = j.createWebClient();
-        wc.getOptions().setThrowExceptionOnScriptError(false);
+        @Test
+        void reversedDateRangeOpensOnThirtyDays() throws Exception {
+                WebClient wc = j.createWebClient();
+                wc.getOptions().setThrowExceptionOnScriptError(false);
 
-        HtmlPage page = wc.goTo(
-                "dora-metrics?from=2026-11-15&to=2026-11-01");
+                HtmlPage page = wc.goTo(
+                        "dora-metrics?from=2026-11-15&to=2026-11-01");
+                wc.waitForBackgroundJavaScript(10_000);
 
-        wc.waitForBackgroundJavaScript(10_000);
-
-        assertEquals("30", js(page,
-                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
-
-        assertEquals("30", js(page,
-                "new URLSearchParams(window.location.search).get('days')"));
-
-       assertEquals("false", js(page,
-        "new URLSearchParams(window.location.search).has('from')"));
-
-       assertEquals("false", js(page,
-        "new URLSearchParams(window.location.search).has('to')"));
-}
+                assertEquals("30", js(page,
+                        "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+                assertEquals("30", js(page,
+                        "new URLSearchParams(window.location.search).get('days')"));
+                assertEquals("false", js(page,
+                        "new URLSearchParams(window.location.search).has('from')"));
+                assertEquals("false", js(page,
+                        "new URLSearchParams(window.location.search).has('to')"));
+        }
 
     @Test
     void futureEndDateIsCappedAtToday() throws Exception {
@@ -442,10 +426,17 @@ class DoraDashboardActionTest {
         wc.waitForBackgroundJavaScript(10_000);
 
         assertEquals(
-        js(page, "localDate(new Date())"),
-        js(page, "document.getElementById('dora-to').value"));
-        assertEquals("2026-12-20",
-        js(page, "document.getElementById('dora-from').value"));
+                js(page, "localDate(new Date())"),
+                js(page, "document.getElementById('dora-to').value"));
+        assertEquals(
+                "2026-12-20",
+                js(page, "document.getElementById('dora-from').value"));
+        assertEquals(
+                "2026-12-20",
+                js(page, "new URLSearchParams(window.location.search).get('from')"));
+        assertEquals(
+                js(page, "localDate(new Date())"),
+                js(page, "new URLSearchParams(window.location.search).get('to')"));
     }
 
     @Test
