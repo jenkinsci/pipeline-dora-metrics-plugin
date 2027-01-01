@@ -12,6 +12,7 @@ import jenkins.model.Jenkins;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
@@ -147,26 +148,35 @@ public final class BuildHistoryImporter {
      * @return false if an import was already running, in which case nothing was started
      */
     public static boolean startAsync(int days) {
+        return startAsync(days, task -> jenkins.util.Timer.get().submit(task));
+    }
+
+    static boolean startAsync(int days, Executor executor) {
         if (!reserve()) {
             return false;
         }
-        jenkins.util.Timer.get().submit(() -> {
-            try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
-                Result result = run(days);
-                // Otherwise the automatic run still walks the whole instance later for
-                // nothing. Guarded the same way, so a run that wrote nothing is not counted.
-                DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
-                if (config != null && !config.isHistoryImportDone()
-                        && HistoryImportTask.shouldMarkDone(result)) {
-                    config.markHistoryImportDone();
+        try {
+            executor.execute(() -> {
+                try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
+                    Result result = run(days);
+                    // Otherwise the automatic run still walks the whole instance later for
+                    // nothing. Guarded the same way, so a run that wrote nothing is not counted.
+                    DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+                    if (config != null && !config.isHistoryImportDone()
+                            && HistoryImportTask.shouldMarkDone(result)) {
+                        config.markHistoryImportDone();
+                    }
+                } catch (Exception e) {
+                    LOGGER.log(Level.WARNING, "Build history import failed", e);
+                } finally {
+                    release();
                 }
-            } catch (Exception e) {
-                LOGGER.log(Level.WARNING, "Build history import failed", e);
-            } finally {
-                release();
-            }
-        });
-        return true;
+            });
+            return true;
+        } catch (RuntimeException e) {
+            release();
+            throw e;
+        }
     }
 
     /** Takes the single-flight slot. Package private so the contract can be tested directly. */
