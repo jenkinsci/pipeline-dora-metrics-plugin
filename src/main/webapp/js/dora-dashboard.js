@@ -50,7 +50,11 @@ function fillDateFields(days) {
     var today = new Date();
     var toEl = document.getElementById('dora-to');
     var fromEl = document.getElementById('dora-from');
-    if (toEl) { toEl.value = localDate(today); }
+
+    if (toEl) {
+        toEl.value = localDate(today);
+    }
+
     if (fromEl) {
         var start = new Date(today);
         start.setDate(start.getDate() - (days - 1));
@@ -58,11 +62,15 @@ function fillDateFields(days) {
     }
 }
 
-function setDays(days, btn) {
+function setDays(days, btn, skipLoad) {
     currentRange = { days: days };
     highlightDateButton(btn);
     fillDateFields(days);
-    loadAll();
+    updateRangeUrl();
+
+    if (!skipLoad) {
+        loadAll();
+    }
 }
 
 function applyCustomDate() {
@@ -84,6 +92,7 @@ function applyCustomDate() {
     toEl.value = to;
     currentRange = { from: from, to: to };
     highlightDateButton(null);
+    updateRangeUrl();
     loadAll();
 }
 
@@ -92,6 +101,88 @@ function rangeQuery(range) {
         ? 'from=' + encodeURIComponent(range.from) + '&to=' + encodeURIComponent(range.to)
         : 'days=' + range.days;
     return viewerTz ? q + '&tz=' + encodeURIComponent(viewerTz) : q;
+}
+function updateRangeUrl() {
+    var url = new URL(window.location.href);
+    var params = url.searchParams;
+
+    params.delete('days');
+    params.delete('from');
+    params.delete('to');
+
+    if (currentRange.from && currentRange.to) {
+        params.set('from', currentRange.from);
+        params.set('to', currentRange.to);
+    } else {
+        params.set('days', currentRange.days);
+    }
+
+    window.history.replaceState(null, '', url);
+}
+function restoreRangeFromUrl() {
+    var params = new URLSearchParams(window.location.search);
+    var days = params.get('days');
+    var from = params.get('from');
+    var to = params.get('to');
+
+    var buttons = document.querySelectorAll('.dora-date-btn[data-days]');
+    var defaultButton = Array.from(buttons).find(function(btn) {
+        return btn.getAttribute('data-days') === '30';
+    });
+
+    if (days !== null) {
+        var selectedButton = Array.from(buttons).find(function(btn) {
+            return btn.getAttribute('data-days') === days;
+        });
+
+        if (selectedButton) {
+            setDays(Number(days), selectedButton, true);
+            return true;
+        }
+    }
+
+    if (from && to) {
+        var validDate = /^\d{4}-\d{2}-\d{2}$/;
+        var start = new Date(from + 'T00:00:00');
+        var end = new Date(to + 'T00:00:00');
+
+        if (
+            validDate.test(from) &&
+            validDate.test(to) &&
+            !isNaN(start.getTime()) &&
+            !isNaN(end.getTime()) &&
+            localDate(start) === from &&
+            localDate(end) === to &&
+            from <= to
+        ) {
+            var today = localDate(new Date());
+
+            // A future start date is unusable.
+            if (from > today) {
+                setDays(30, defaultButton, true);
+                return true;
+            }
+
+            // Do not allow the end date to exceed today.
+            if (to > today) {
+                to = today;
+            }
+
+            currentRange = { from: from, to: to };
+            document.getElementById('dora-from').value = from;
+            document.getElementById('dora-to').value = to;
+            highlightDateButton(null);
+            updateRangeUrl();
+            return true;
+        }
+    }
+
+    if (days !== null || from !== null || to !== null) {
+        setDays(30, defaultButton, true);
+        return true;
+    }
+
+    return false;
 }
 
 function getBaseUrl() {
@@ -588,7 +679,13 @@ function createSparkline(id, data, color) {
         tag.textContent = deletedLabel(tag.getAttribute('data-deleted-at'));
     });
 
-    loadAll(true);
+    var restoredFromUrl = restoreRangeFromUrl();
+
+    if (restoredFromUrl) {
+        loadAll();
+    } else {
+        loadAll(true);
+    }
 })();
 
 // sessionStorage can be unavailable or throw, so never let it break the page.

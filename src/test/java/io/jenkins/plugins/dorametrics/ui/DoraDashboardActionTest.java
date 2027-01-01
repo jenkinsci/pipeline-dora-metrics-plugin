@@ -4,6 +4,7 @@ import hudson.model.RootAction;
 import jenkins.model.Jenkins;
 import org.htmlunit.html.DomElement;
 import org.htmlunit.html.HtmlButton;
+import org.htmlunit.html.HtmlInput;
 import org.htmlunit.html.HtmlPage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -293,6 +294,186 @@ class DoraDashboardActionTest {
 
         assertEquals("30", js(page,
                 "String(daysSince(document.getElementById('dora-from').value))"));
+    }
+
+    @Test
+    void ninetyDayRangeIsPreservedAfterRefresh() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        HtmlButton button = page.getFirstByXPath("//button[@data-days='90']");
+        assertNotNull(button, "90-day button should exist");
+
+        button.click();
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("90", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+        page = (HtmlPage) page.refresh();
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("90", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+
+        String csvHref = js(page,
+                "document.getElementById('dora-export-csv').getAttribute('href')");
+
+        assertTrue(csvHref.contains("days=90"),
+                "CSV link should request days=90, got: " + csvHref);
+    }
+
+    @Test
+    void customDateRangeIsPreservedAfterRefresh() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        HtmlInput from = page.getHtmlElementById("dora-from");
+        HtmlInput to = page.getHtmlElementById("dora-to");
+
+        from.setValue("2026-11-01");
+        to.setValue("2026-11-15");
+
+        HtmlButton apply = page.getHtmlElementById("dora-apply-date");
+        apply.click();
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("2026-11-01", js(page,
+                "new URLSearchParams(window.location.search).get('from')"));
+        assertEquals("2026-11-15", js(page,
+                "new URLSearchParams(window.location.search).get('to')"));
+        page = (HtmlPage) page.refresh();
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("2026-11-01", js(page,
+                "document.getElementById('dora-from').value"));
+        assertEquals("2026-11-15", js(page,
+                "document.getElementById('dora-to').value"));
+
+        String csvHref = js(page,
+                "document.getElementById('dora-export-csv').getAttribute('href')");
+
+        assertTrue(csvHref.contains("from=2026-11-01"),
+                "CSV link should contain the custom start date, got: " + csvHref);
+        assertTrue(csvHref.contains("to=2026-11-15"),
+                "CSV link should contain the custom end date, got: " + csvHref);
+    }
+
+    @Test
+    void unusablePresetOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics?days=15");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
+    }
+
+    @Test
+    void futureStartDateOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2099-01-01&to=2099-01-15");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
+    }
+
+    @Test
+    void reversedDateRangeOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2026-11-15&to=2026-11-01");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('to')"));
+    }
+
+    @Test
+    void futureEndDateIsCappedAtToday() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2026-12-20&to=2099-01-15");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals(
+                js(page, "localDate(new Date())"),
+                js(page, "document.getElementById('dora-to').value"));
+        assertEquals(
+                "2026-12-20",
+                js(page, "document.getElementById('dora-from').value"));
+        assertEquals(
+                "2026-12-20",
+                js(page, "new URLSearchParams(window.location.search).get('from')"));
+        assertEquals(
+                js(page, "localDate(new Date())"),
+                js(page, "new URLSearchParams(window.location.search).get('to')"));
+    }
+
+    @Test
+    void incompleteDateRangeOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics?from=2026-11-01");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
+    }
+
+    @Test
+    void malformedDateRangeOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2026-02-30&to=2026-03-01");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
     }
 
     @Test
