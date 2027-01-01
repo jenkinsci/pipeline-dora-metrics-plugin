@@ -253,13 +253,25 @@ class DeploymentFailuresTest {
         JobScope all = JobScope.excluding(Set.of());
         long open = now - 3 * DAY;
 
-        assertEquals(Map.of("late", open, "other", open, "branched", open),
-                store.failureStreaksOpenAt(null, now - DAY, now, ".*", all, null, DEFAULT_PATTERN).starts());
-        assertEquals(Map.of("late", open), store.failureStreaksOpenAt(null, now - DAY, now, ".*", JobScope.only(Set.of("late")),
-                null, DEFAULT_PATTERN).starts(), "only the jobs in scope");
-        assertEquals(Map.of("other", open), store.failureStreaksOpenAt("other", now - DAY, now, ".*", all, null, DEFAULT_PATTERN).starts(),
+        Map<String, List<String>> allJobs = Map.of(
+                "late", List.of("1:FAILURE@" + open),
+                "other", List.of("1:FAILURE@" + open),
+                "branched", List.of("1:FAILURE@" + open));
+        assertEquals(allJobs, before(null, all, null));
+        assertEquals(Map.of("late", List.of("1:FAILURE@" + open)), before(null, JobScope.only(Set.of("late")), null),
+                "only the jobs in scope");
+        assertEquals(Map.of("other", List.of("1:FAILURE@" + open)), before("other", all, null),
                 "only the job named");
-        assertEquals(Map.of("late", open, "other", open),
-                store.failureStreaksOpenAt(null, now - DAY, now, ".*", all, "main", DEFAULT_PATTERN).starts(), "only the branches that count");
+        assertEquals(Map.of("late", List.of("1:FAILURE@" + open), "other", List.of("1:FAILURE@" + open)),
+                before(null, all, "main"), "only the branches that count");
+    }
+
+    /** The tracked builds before the period the store reads, by job, as number:result@start. */
+    private Map<String, List<String>> before(String jobName, JobScope scope, String branchPattern) {
+        Map<String, List<String>> before = new java.util.TreeMap<>();
+        store.failureStreaksOpenAt(jobName, now - DAY, now, ".*", scope, branchPattern, DEFAULT_PATTERN)
+                .before().forEach((job, builds) -> before.put(job, builds.stream()
+                        .map(b -> b.buildNumber + ":" + b.result + "@" + b.timestamp).toList()));
+        return before;
     }
 }

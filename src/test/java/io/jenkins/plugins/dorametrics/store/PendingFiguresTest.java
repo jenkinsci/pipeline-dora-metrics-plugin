@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.function.Function;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -165,8 +166,10 @@ class PendingFiguresTest {
         assertEquals(1, ko.pendingBuilds());
 
         checkUpTo(store, DEP, Long.MAX_VALUE, Long.MAX_VALUE);
-        assertEquals(2.0 * HOUR, calculator(store).medianTimeToRestore(FROM, NOW, "ok").rawValue, "#2 ended the failure of #1");
-        assertEquals(4.0 * HOUR, calculator(store).medianTimeToRestore(FROM, NOW, "ko").rawValue, "from the start of #1");
+        assertEquals(13.0 * HOUR, calculator(store).medianTimeToRestore(FROM, NOW, "ok").rawValue,
+                "#2 ended after #4, so #4 ended the failure of #1");
+        assertEquals(2.0 * HOUR, calculator(store).medianTimeToRestore(FROM, NOW, "ko").rawValue,
+                "#1 ended after #3, so #3 ended the failure of #2");
         // the reviewer's assertion: what shows while a build waits is there once all is checked
         assertTrue(restoreRows(store, "ok").containsAll(okWaiting), okWaiting + " while #2 waits");
         assertTrue(restoreRows(store, "ko").containsAll(koWaiting), koWaiting + " while #1 waits");
@@ -395,7 +398,8 @@ class PendingFiguresTest {
             assertEquals(List.of(), wrong.subList(0, Math.min(20, wrong.size())), wrong.size() + " wrong");
             assertTrue(leftOut > 0, "some lead times were left out while builds were pending");
             assertTrue(restoresLeftOut > 0, "some recoveries were left out while builds were pending");
-            assertTrue(ownEndNotThere > 0, "the data has builds before a period that decide a recovery in it");
+            assertEquals(0, ownEndNotThere,
+                    "keeping a pending build's own end shows no recovery that is not there once all is checked");
             if (leftOutForBuildsBefore) {
                 assertTrue(leftOutWithPendingOnlyBefore > 0, "and some of them only for a build before the period");
             }
@@ -489,6 +493,7 @@ class PendingFiguresTest {
                         long[] countsNow = counts(ofJob, now, buildIds, from, to);
                         long[] countsTruth = counts(ofJob, truth, buildIds, from, to);
                         long before = pendingBefore(ofJob, now, buildIds, from, to);
+                        long after = pendingAfter(ofJob, now, buildIds, from, to);
 
                         MetricsStore.LeadTimes read = store.leadTimesOfJob(job, from, to, ".*", ALL, null, pattern);
                         List<String> shown = new ArrayList<>();
@@ -524,9 +529,9 @@ class PendingFiguresTest {
                             tally.wrong.add(where + ": recoveries " + restoresShown + " are not all there once all is checked, "
                                     + restoresTruth);
                         }
-                        if (recovery.pendingBuilds() != countsNow[3] + before) {
+                        if (recovery.pendingBuilds() != countsNow[3] + before + after) {
                             tally.wrong.add(where + ": recovery alone notes " + recovery.pendingBuilds() + " pending, the walk gives "
-                                    + countsNow[3] + " and " + before + " before the period");
+                                    + countsNow[3] + ", " + before + " before the period and " + after + " after it");
                         }
                         if (pending == 0 && !restoresShown.equals(restoresTruth)) {
                             tally.wrong.add(where + ": nothing pending, yet recoveries " + restoresShown + " are not " + restoresTruth);
@@ -656,19 +661,49 @@ class PendingFiguresTest {
     }
 
     /**
-     * The recoveries a walk of {@code builds}, a job's builds in the order they started, gives over
-     * its deployments: from the first failed deployment of a run, one still open as the period
-     * starts included, to the end of the next successful one, taken in the order they ended, the
-     * newest deciding. A recovery that ends after a build not checked yet, from the last successful
-     * deployment before the period, is left out, since that build may have been either. Such a
-     * build before the period counts as ending when the period starts, since it decides the
-     * failure still open then, unless {@code ownEnd}, the rule before, which kept its own end.
+     * The start of the settling successful deployment before the period, worked out by
+     * walking the whole history in the order the deployments finished: the last successful
+     * deployment before the period that was still the newest finished deployment when it
+     * ended. The walk decides it on its own, without the store's query.
      */
+    private static long settlingStart(List<Build> builds, Function<Build, String> dep, long from) {
+        Comparator<Build> oldestFirst = Comparator.comparingLong(Build::start).thenComparingInt(Build::number);
+        List<Build> deployments = new ArrayList<>();
+        for (Build b : builds) {
+            String d = dep.apply(b);
+            if ("SUCCESS".equals(d) || "FAILURE".equals(d)) {
+                deployments.add(b);
+            }
+        }
+        deployments.sort(Comparator.comparingLong((Build b) -> b.start() + b.duration()).thenComparing(oldestFirst));
+        long since = Long.MIN_VALUE;
+        Build newestFinished = null;
+        for (Build b : deployments) {
+            if ("SUCCESS".equals(dep.apply(b)) && b.start() < from
+                    && (newestFinished == null || oldestFirst.compare(b, newestFinished) >= 0)) {
+                since = Math.max(since, b.start());
+            }
+            if (newestFinished == null || oldestFirst.compare(b, newestFinished) > 0) {
+                newestFinished = b;
+            }
+        }
+        return since;
+    }
+
     private static List<String> restores(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from,
                                          long to) {
         return restores(builds, deployed, ids, from, to, false);
     }
 
+    /**
+     * The recoveries a walk over the whole history of {@code builds} gives over
+     * its deployments: from the first failed deployment of a run, one still open as the period
+     * starts included, to the end of the next successful one, taken in the order they ended, the
+     * newest deciding. A recovery that ends after a build not checked yet, from the settling successful
+     * deployment before the period, is left out, since that build may have been either. Such a
+     * build before the period counts as ending when the period starts, since it decides the
+     * failure still open then, unless {@code ownEnd}, the rule before, which kept its own end.
+     */
     private static List<String> restores(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from,
                                          long to, boolean ownEnd) {
         java.util.function.Function<Build, String> dep = b -> deployed.get(ids.get(b.job() + "#" + b.number()));
@@ -681,21 +716,11 @@ class PendingFiguresTest {
             }
         }
         Long failureStart = null;
-        for (Build f : deployments) {
-            if (f.start() < from && "FAILURE".equals(dep.apply(f))) {
-                boolean fixed = false;
-                for (Build s : deployments) {
-                    fixed |= "SUCCESS".equals(dep.apply(s)) && f.start() < s.start() && s.start() < from;
-                }
-                if (!fixed) {
-                    failureStart = failureStart == null ? f.start() : Math.min(failureStart, f.start());
-                }
-            }
-        }
         Comparator<Build> oldestFirst = Comparator.comparingLong(Build::start).thenComparingInt(Build::number);
+        long horizon = horizon(builds, dep, from, to);
         List<Build> window = new ArrayList<>();
         for (Build b : deployments) {
-            if (b.start() >= from && b.start() <= to) {
+            if (b.start() <= to || (b.start() <= horizon && end.apply(b) <= horizon)) {
                 window.add(b);
             }
         }
@@ -717,22 +742,22 @@ class PendingFiguresTest {
                     newestSuccess = b;
                 }
                 if (failureStart != null && (newestFailure == null || oldestFirst.compare(b, newestFailure) > 0)) {
-                    rows.add(new long[] {b.start(), end.apply(b), end.apply(b) - failureStart});
+                    if (b.start() >= from && b.start() <= to) {
+                        rows.add(new long[] {b.start(), end.apply(b), end.apply(b) - failureStart});
+                    }
                     failureStart = null;
                     newestFailure = null;
                 }
             }
         }
-        long since = Long.MIN_VALUE;
-        for (Build b : builds) {
-            if (b.start() < from && "SUCCESS".equals(dep.apply(b))) {
-                since = Math.max(since, b.start());
-            }
-        }
+        long since = settlingStart(builds, dep, from);
         long firstPendingEnd = Long.MAX_VALUE;
         for (Build b : builds) {
             if (b.start() >= since && b.start() <= to && MetricsStore.PENDING.equals(dep.apply(b))) {
                 firstPendingEnd = Math.min(firstPendingEnd, ownEnd || b.start() >= from ? end.apply(b) : Math.min(end.apply(b), from));
+            } else if (b.start() > to && b.start() <= horizon && end.apply(b) <= horizon
+                    && MetricsStore.PENDING.equals(dep.apply(b))) {
+                firstPendingEnd = Math.min(firstPendingEnd, end.apply(b));
             }
         }
         List<String> kept = new ArrayList<>();
@@ -746,7 +771,41 @@ class PendingFiguresTest {
     }
 
     /**
-     * The builds not checked yet before the period, from the last successful deployment before it,
+     * The latest end of a successful deployment of the period that finishes after it, or
+     * {@code Long.MIN_VALUE} when none does: a build after the period that finishes later
+     * than that decides nothing in it.
+     */
+    private static long horizon(List<Build> builds, java.util.function.Function<Build, String> dep, long from, long to) {
+        long horizon = Long.MIN_VALUE;
+        for (Build b : builds) {
+            String d = dep.apply(b);
+            long end = b.start() + b.duration();
+            if (b.start() >= from && b.start() <= to && end > to && "SUCCESS".equals(d)) {
+                horizon = Math.max(horizon, end);
+            }
+        }
+        return horizon;
+    }
+
+    /**
+     * The builds not checked yet after the period that finish no later than its horizon,
+     * since one of those can still decide whether a build of the period fixed anything.
+     */
+    private static long pendingAfter(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from, long to) {
+        java.util.function.Function<Build, String> dep = b -> deployed.get(ids.get(b.job() + "#" + b.number()));
+        long horizon = horizon(builds, dep, from, to);
+        long pending = 0;
+        for (Build b : builds) {
+            if (b.start() > to && b.start() <= horizon && b.start() + b.duration() <= horizon
+                    && MetricsStore.PENDING.equals(dep.apply(b))) {
+                pending++;
+            }
+        }
+        return pending;
+    }
+
+    /**
+     * The builds not checked yet before the period, from the settling successful deployment before it,
      * for a job with a successful deployment in the period, since a lead time could start there.
      */
     private static long pendingBefore(List<Build> builds, Map<Long, String> deployed, Map<String, Long> ids, long from, long to) {
@@ -755,9 +814,7 @@ class PendingFiguresTest {
         for (Build b : builds) {
             String d = deployed.get(ids.get(b.job() + "#" + b.number()));
             if ("SUCCESS".equals(d)) {
-                if (b.start() < from) {
-                    since = Math.max(since, b.start());
-                } else if (b.start() <= to) {
+                if (b.start() >= from && b.start() <= to) {
                     deploysInPeriod = true;
                 }
             }
@@ -765,6 +822,7 @@ class PendingFiguresTest {
         if (!deploysInPeriod) {
             return 0;
         }
+        since = settlingStart(builds, b -> deployed.get(ids.get(b.job() + "#" + b.number())), from);
         long pending = 0;
         for (Build b : builds) {
             if (b.start() >= since && b.start() < from

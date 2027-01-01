@@ -156,5 +156,6 @@ class ApiJsonTest {
         var arr = DoraApiAction.rankingsToJson(list);
         assertEquals(1, arr.size());
         assertEquals("job-a", arr.getJSONObject(0).getString("job"));
+        assertEquals(10.0, arr.getJSONObject(0).getDouble("raw_value"), 0.001);
     }
 }

@@ -395,6 +395,12 @@ public class DoraGlobalConfiguration extends GlobalConfiguration {
 
     @POST
     @SuppressWarnings("lgtm[jenkins/no-permission-check]")
+    public FormValidation doCheckHistoryImportDays(@QueryParameter String value) {
+        return validatePositiveInt(value, "Build history import days");
+    }
+
+    @POST
+    @SuppressWarnings("lgtm[jenkins/no-permission-check]")
     public FormValidation doCheckDashboardTopN(@QueryParameter String value) {
         return validatePositiveInt(value, "Dashboard Top N");
     }

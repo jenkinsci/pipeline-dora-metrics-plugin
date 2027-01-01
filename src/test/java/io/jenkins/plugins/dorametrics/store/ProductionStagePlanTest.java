@@ -52,7 +52,7 @@ class ProductionStagePlanTest {
 
     private static void searchesOnly(List<String> plan, String which) {
         for (String line : plan) {
-            assertFalse(line.matches("SCAN (builds|b|s|f|c|commits|stages|stg|stg_any|jb|js|stg_ok)\\b.*"), "a whole table is read, " + which);
+            assertFalse(line.matches("SCAN (builds|b|s|f|n|c|commits|stages|stg|stg_any|jb|js|stg_ok)\\b.*"), "a whole table is read, " + which);
             assertFalse(line.contains("idx_builds_result"), which);
         }
     }
@@ -113,6 +113,20 @@ class ProductionStagePlanTest {
                                     openWhich);
                             readsStagesByBuild(open, mark, openWhich);
 
+                            // the default mode, where every successful build is a deployment
+                            List<String> openDefault = plan(MetricsStore.failureStreaksOpenAtSql(byName, flag, scope, branch, null));
+                            String openDefaultWhich = which + "byName=" + byName + " open failures, default mode: " + openDefault;
+                            searchesOnly(openDefault, openDefaultWhich);
+                            assertTrue(openDefault.contains(byName
+                                    ? "SEARCH builds USING INDEX idx_builds_job_time (job_name=? AND timestamp>? AND timestamp<?)"
+                                    : "SEARCH builds USING INDEX idx_builds_timestamp (timestamp>? AND timestamp<?)"), openDefaultWhich);
+                            assertTrue(openDefault.contains("SEARCH s USING INDEX idx_builds_job_time (job_name=? AND timestamp<?)"),
+                                    openDefaultWhich);
+                            assertTrue(openDefault.contains("SEARCH n USING INDEX idx_builds_job_time (job_name=? AND timestamp>? AND timestamp<?)"),
+                                    openDefaultWhich);
+                            assertTrue(openDefault.contains("SEARCH f USING INDEX idx_builds_job_time (job_name=? AND timestamp>? AND timestamp<?)"),
+                                    openDefaultWhich);
+
                             List<String> lead = plan(MetricsStore.leadTimesSql(byName, flag, scope, branch, mark));
                             String leadWhich = which + "byName=" + byName + ": " + lead;
                             searchesOnly(lead, leadWhich);
@@ -123,6 +137,21 @@ class ProductionStagePlanTest {
                             assertTrue(lead.contains("SEARCH b USING INDEX idx_builds_job_time (job_name=? AND timestamp>? AND timestamp<?)"),
                                     leadWhich);
                             readsStagesByBuild(lead, mark, leadWhich);
+                        }
+
+                        // the builds after the end of a period that can still decide a recovery
+                        // in it, one query for all the jobs, in both modes
+                        for (MetricsStore.StageMarks decidingMark : new MetricsStore.StageMarks[] {mark, null}) {
+                            List<String> deciding = plan(MetricsStore.decidingAfterEndSql(2, scope, branch, decidingMark));
+                            String decidingWhich = which + "deciding after the end, stageMode="
+                                    + (decidingMark != null) + ": " + deciding;
+                            searchesOnly(deciding, decidingWhich);
+                            assertTrue(deciding.stream().anyMatch(l -> l.matches(
+                                    "SEARCH f USING (COVERING )?INDEX idx_builds_job_time \\(job_name=\\? AND timestamp>\\?.*\\)")),
+                                    decidingWhich);
+                            if (decidingMark != null) {
+                                readsStagesByBuild(deciding, decidingMark, decidingWhich);
+                            }
                         }
                     }
                 }

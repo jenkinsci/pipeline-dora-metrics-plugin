@@ -138,8 +138,6 @@ class UnreadableReadsTest {
         reads.put("getAllBuilds(long,long,Set)", () -> store.getAllBuilds(from, now, none));
         reads.put("getAllBuilds(long,long,JobScope)", () -> store.getAllBuilds(from, now, all));
         reads.put("streamAllBuilds(long,long,JobScope,boolean,BuildSink)", () -> store.streamAllBuilds(from, now, all, true, sink));
-        reads.put("failureStreaksOpenAt(long,Set,String)", () -> store.failureStreaksOpenAt(now, none, null));
-        reads.put("failureStreaksOpenAt(long,JobScope,String)", () -> store.failureStreaksOpenAt(now, all, "main"));
         reads.put("getBuildsFinishedBetween(long,long,Set)", () -> store.getBuildsFinishedBetween(from, now, none));
         reads.put("streamBuildsFinishedBetween(long,long,Set,BuildSink)", () -> store.streamBuildsFinishedBetween(from, now, none, sink));
         reads.put("getAllJobNames()", store::getAllJobNames);
@@ -175,6 +173,8 @@ class UnreadableReadsTest {
         reads.put("countStageDeployments(long,long,String,JobScope,String,String)",
                 () -> store.countStageDeployments(from, now, ".*", all, "main", stage));
         reads.put("stageDeployments(String,long,long,JobScope,String)", () -> store.stageDeployments("app", from, now, all, stage));
+        reads.put("buildsDecidingAfterEnd(Map,long,JobScope,String,String)",
+                () -> store.buildsDecidingAfterEnd(Map.of("app", now), now, all, ".*", stage));
         reads.put("checkStageNames(String)", () -> store.checkStageNames(stage));
         reads.put("failureStreaksOpenAt(String,long,long,String,JobScope,String,String)",
                 () -> store.failureStreaksOpenAt("app", from, now, ".*", all, "main", stage));
@@ -297,7 +297,7 @@ class UnreadableReadsTest {
         MetricsStore store = withBuilds();
         JobScope all = JobScope.excluding(Set.of());
         assertEquals(0, store.countSuccessfulBuilds(0, now, ".*", all, "("), "a count stops at the first branch");
-        assertEquals(Map.of(), store.failureStreaksOpenAt(now, all, "("));
+        assertEquals(Map.of(), store.failureStreaksOpenAt(null, 0, now, ".*", all, "(", null).before());
         assertEquals(List.of(), store.leadTimes(0, now, "(", all, null));
         assertNull(store.health().readOutage(), "the database was read");
         assertFalse(new DatabaseHealthMonitor().isActivated(), "no alert");
