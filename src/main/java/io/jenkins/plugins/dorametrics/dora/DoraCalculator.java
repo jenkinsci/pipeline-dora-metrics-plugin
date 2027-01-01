@@ -11,6 +11,7 @@ import io.jenkins.plugins.dorametrics.util.Period;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -100,7 +101,8 @@ public class DoraCalculator {
      * A period with no build that ended in success, unstable or failure has nothing to rate, and is N/A.
      */
     public DoraMetric deploymentFrequency(long fromMs, long toMs, String jobPattern) {
-        return deploymentFrequency(fromMs, toMs, jobPattern, (toMs - fromMs) / (double) 86400_000);
+        return deploymentFrequency(fromMs, toMs, jobPattern, (toMs - fromMs) / (double) 86400_000,
+                System.currentTimeMillis(), null);
     }
 
     /**
@@ -108,19 +110,33 @@ public class DoraCalculator {
      * days, a day of 23 or 25 hours included.
      */
     public DoraMetric deploymentFrequency(Period period, String jobPattern) {
-        return deploymentFrequency(period.fromMs, period.toMs, jobPattern, period.days);
+        return deploymentFrequency(period, jobPattern, System.currentTimeMillis());
     }
 
-    private DoraMetric deploymentFrequency(long fromMs, long toMs, String jobPattern, double days) {
+    DoraMetric deploymentFrequency(Period period, String jobPattern, long nowMs) {
+        return deploymentFrequency(period.fromMs, period.toMs, jobPattern, period.days, nowMs,
+                period.calendarRange ? period.zone : null);
+    }
+
+    private DoraMetric deploymentFrequency(long fromMs, long toMs, String jobPattern, double days, long nowMs,
+                                          ZoneId calendarZone) {
         if (config != null) {
-            // moved by whole days, rounded up, so it starts inside retention and the same period
-            // keeps the same length; a minute of slack keeps days=N at exactly the days kept
-            long pastRetention = System.currentTimeMillis() - config.getRetentionDays() * 86400_000L
-                    - 60_000 - fromMs;
-            if (pastRetention > 0) {
-                long daysCut = (pastRetention + 86400_000 - 1) / 86400_000;
-                fromMs += daysCut * 86400_000;
-                days -= daysCut;
+            // A minute of slack keeps days=N at exactly the days kept.
+            long retentionStart = nowMs - config.getRetentionDays() * 86400_000L - 60_000;
+            if (fromMs < retentionStart) {
+                if (calendarZone == null) {
+                    long daysCut = (retentionStart - fromMs + 86400_000 - 1) / 86400_000;
+                    fromMs += daysCut * 86400_000;
+                    days -= daysCut;
+                } else {
+                    LocalDate firstDay = Instant.ofEpochMilli(fromMs).atZone(calendarZone).toLocalDate();
+                    LocalDate retainedDay = Instant.ofEpochMilli(retentionStart).atZone(calendarZone).toLocalDate();
+                    if (retainedDay.atStartOfDay(calendarZone).toInstant().toEpochMilli() < retentionStart) {
+                        retainedDay = retainedDay.plusDays(1);
+                    }
+                    fromMs = retainedDay.atStartOfDay(calendarZone).toInstant().toEpochMilli();
+                    days -= ChronoUnit.DAYS.between(firstDay, retainedDay);
+                }
             }
         }
         String stagePattern = stagePattern();

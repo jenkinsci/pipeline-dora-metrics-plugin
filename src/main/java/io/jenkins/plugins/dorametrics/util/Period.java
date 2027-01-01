@@ -25,14 +25,16 @@ public final class Period {
     public final long toMs;
     public final int days;
     public final ZoneId zone;
+    public final boolean calendarRange;
     public final LocalDate firstDay;
     public final LocalDate lastDay;
 
-    private Period(long fromMs, long toMs, int days, ZoneId zone) {
+    private Period(long fromMs, long toMs, int days, ZoneId zone, boolean calendarRange) {
         this.fromMs = fromMs;
         this.toMs = toMs;
         this.days = days;
         this.zone = zone;
+        this.calendarRange = calendarRange;
         this.firstDay = Instant.ofEpochMilli(fromMs).atZone(zone).toLocalDate();
         this.lastDay = Instant.ofEpochMilli(toMs).atZone(zone).toLocalDate();
     }
@@ -60,10 +62,10 @@ public final class Period {
             }
             long start = from.atStartOfDay(zone).toInstant().toEpochMilli();
             long end = to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1;
-            return new Period(start, end, (int) ChronoUnit.DAYS.between(from, to) + 1, zone);
+            return new Period(start, end, (int) ChronoUnit.DAYS.between(from, to) + 1, zone, true);
         }
         int days = DurationFormatter.parseDays(daysParam, defaultDays);
-        return new Period(nowMs - days * DAY_MS, nowMs, days, zone);
+        return new Period(nowMs - days * DAY_MS, nowMs, days, zone, false);
     }
 
     private static ZoneId zone(String tz) {

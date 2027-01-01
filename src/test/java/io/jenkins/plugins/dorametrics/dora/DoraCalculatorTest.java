@@ -261,6 +261,23 @@ class DoraCalculatorTest {
         assertEquals(1.0, calc.deploymentFrequency(past, ".*").rawValue, 0.0);
     }
 
+    @Test
+    @WithJenkins
+    void aDateRangeKeepsTheFirstHourAfterTheSpringClockChange(JenkinsRule j) {
+        DoraGlobalConfiguration config = DoraGlobalConfiguration.get();
+        config.setRetentionDays(7);
+        calc = new DoraCalculator(store, config, Collections.emptySet());
+        long now = Instant.parse("2026-03-15T17:00:00Z").toEpochMilli();
+        Period range = Period.of(null, "2026-03-08", "2026-03-09", "America/New_York", 30, now);
+        long retainedBuild = Instant.parse("2026-03-09T04:30:00Z").toEpochMilli();
+        try {
+            store.insertBuild("app", 1, retainedBuild, MINUTE, "SUCCESS", "SCM", "main");
+            assertEquals(1.0, calc.deploymentFrequency(range, ".*", now).rawValue);
+        } finally {
+            store.close();
+        }
+    }
+
     private static final long MINUTE = 60_000L;
     private static final long HOUR = 60 * MINUTE;
     private static final long DAY = 24 * HOUR;
