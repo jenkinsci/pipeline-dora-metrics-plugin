@@ -205,6 +205,22 @@ class DoraGlobalConfigurationTest {
     }
 
     @Test
+    void validateHistoryImportDaysRejectsInvalid() {
+        FormValidation zero = config.doCheckHistoryImportDays("0");
+        assertEquals(FormValidation.Kind.ERROR, zero.kind);
+        assertEquals("Build history import days must be at least 1", zero.getMessage());
+        assertEquals(FormValidation.Kind.ERROR, config.doCheckHistoryImportDays("-5").kind);
+
+        FormValidation text = config.doCheckHistoryImportDays("abc");
+        assertEquals(FormValidation.Kind.ERROR, text.kind);
+        assertEquals("Build history import days must be a whole number", text.getMessage());
+        assertEquals(FormValidation.Kind.ERROR, config.doCheckHistoryImportDays("1.5").kind);
+
+        assertEquals(FormValidation.Kind.OK, config.doCheckHistoryImportDays("1").kind);
+        assertEquals(FormValidation.Kind.OK, config.doCheckHistoryImportDays("365").kind);
+    }
+
+    @Test
     void validateDashboardTopNRejectsInvalid() {
         assertEquals(FormValidation.Kind.ERROR, config.doCheckDashboardTopN("0").kind);
         assertEquals(FormValidation.Kind.ERROR, config.doCheckDashboardTopN("-1").kind);
