@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DoraDashboardActionTest {
 
     private JenkinsRule j;
+
     @Test
     void extensionRegistered() {
         DoraDashboardAction action = Jenkins.get().getExtensionList(RootAction.class)
@@ -204,21 +205,20 @@ class DoraDashboardActionTest {
         assertNotNull(notice);
         assertTrue(notice.asNormalizedText().contains("a few minutes"));
         assertFalse(notice.asNormalizedText().contains("Import history"));
-        }
-        @Test
-        void storeErrorSuppressesTheHistoryNotice() throws Exception {
-            Path db = MetricsStore.getInstance().getDatabaseFile().toPath();
-            Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
-            try {
-                HtmlPage page = noJsClient().goTo("dora-metrics/");
-                assertNotNull(page.getElementById("dora-store-error"));
-                assertNull(page.getElementById("dora-history-notice"));
-            } finally {
-                Files.move(moved, db);
-            }
-        }
+    }
 
-
+    @Test
+    void storeErrorSuppressesTheHistoryNotice() throws Exception {
+        Path db = MetricsStore.getInstance().getDatabaseFile().toPath();
+        Path moved = Files.move(db, db.resolveSibling("metrics.db.moved"));
+        try {
+            HtmlPage page = noJsClient().goTo("dora-metrics/");
+            assertNotNull(page.getElementById("dora-store-error"));
+            assertNull(page.getElementById("dora-history-notice"));
+        } finally {
+            Files.move(moved, db);
+        }
+    }
 
     /**
      * The KPI cards are rendered server-side, and dora-dashboard.js refreshes them
@@ -295,6 +295,7 @@ class DoraDashboardActionTest {
         assertEquals("30", js(page,
                 "String(daysSince(document.getElementById('dora-from').value))"));
     }
+
     @Test
     void ninetyDayRangeIsPreservedAfterRefresh() throws Exception {
         WebClient wc = j.createWebClient();
@@ -322,7 +323,7 @@ class DoraDashboardActionTest {
 
         assertTrue(csvHref.contains("days=90"),
                 "CSV link should request days=90, got: " + csvHref);
-}
+    }
 
     @Test
     void customDateRangeIsPreservedAfterRefresh() throws Exception {
@@ -361,7 +362,7 @@ class DoraDashboardActionTest {
                 "CSV link should contain the custom start date, got: " + csvHref);
         assertTrue(csvHref.contains("to=2026-11-15"),
                 "CSV link should contain the custom end date, got: " + csvHref);
-}
+    }
 
     @Test
     void unusablePresetOpensOnThirtyDays() throws Exception {
@@ -397,24 +398,25 @@ class DoraDashboardActionTest {
         assertEquals("false", js(page,
                 "new URLSearchParams(window.location.search).has('from')"));
     }
-        @Test
-        void reversedDateRangeOpensOnThirtyDays() throws Exception {
-                WebClient wc = j.createWebClient();
-                wc.getOptions().setThrowExceptionOnScriptError(false);
 
-                HtmlPage page = wc.goTo(
-                        "dora-metrics?from=2026-11-15&to=2026-11-01");
-                wc.waitForBackgroundJavaScript(10_000);
+    @Test
+    void reversedDateRangeOpensOnThirtyDays() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
 
-                assertEquals("30", js(page,
-                        "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
-                assertEquals("30", js(page,
-                        "new URLSearchParams(window.location.search).get('days')"));
-                assertEquals("false", js(page,
-                        "new URLSearchParams(window.location.search).has('from')"));
-                assertEquals("false", js(page,
-                        "new URLSearchParams(window.location.search).has('to')"));
-        }
+        HtmlPage page = wc.goTo(
+                "dora-metrics?from=2026-11-15&to=2026-11-01");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("30", js(page,
+                "document.querySelector('.dora-date-btn.jenkins-button--primary').getAttribute('data-days')"));
+        assertEquals("30", js(page,
+                "new URLSearchParams(window.location.search).get('days')"));
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('from')"));
+        assertEquals("false", js(page,
+                "new URLSearchParams(window.location.search).has('to')"));
+    }
 
     @Test
     void futureEndDateIsCappedAtToday() throws Exception {
