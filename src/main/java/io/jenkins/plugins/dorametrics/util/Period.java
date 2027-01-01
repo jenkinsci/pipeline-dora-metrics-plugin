@@ -60,6 +60,10 @@ public final class Period {
             }
             long start = from.atStartOfDay(zone).toInstant().toEpochMilli();
             long end = to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1;
+            if (start > end) {
+                throw new BadParameterException("from", "The date " + from + " did not occur in " + zone.getId()
+                        + ". Choose a different date.");
+            }
             return new Period(start, end, (int) ChronoUnit.DAYS.between(from, to) + 1, zone);
         }
         int days = DurationFormatter.parseDays(daysParam, defaultDays);

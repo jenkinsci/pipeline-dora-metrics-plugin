@@ -80,6 +80,13 @@ class PeriodTest {
     }
 
     @Test
+    void aDateThatDidNotExistInTheViewersZoneIsRefused() {
+        BadParameterException e = assertThrows(BadParameterException.class,
+                () -> Period.of(null, "2011-12-30", "2011-12-30", "Pacific/Apia", 30, NOW));
+        assertEquals("from", e.parameter);
+    }
+
+    @Test
     void aRangeIsCappedAtTenYears() {
         Period p = Period.of(null, "0001-01-01", "2026-03-10", "UTC", 30, NOW);
         assertEquals(3650, p.days);
