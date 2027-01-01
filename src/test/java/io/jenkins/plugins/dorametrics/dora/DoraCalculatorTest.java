@@ -5,6 +5,7 @@ import hudson.model.FreeStyleProject;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.TestStores;
 import io.jenkins.plugins.dorametrics.util.Period;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,6 +32,11 @@ class DoraCalculatorTest {
     void setUp() {
         store = TestStores.at(dir);
         calc = new DoraCalculator(store, null, Collections.emptySet());
+    }
+
+    @AfterEach
+    void tearDown() {
+        store.close();
     }
 
     @Test

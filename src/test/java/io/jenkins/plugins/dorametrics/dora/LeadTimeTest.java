@@ -3,6 +3,7 @@ package io.jenkins.plugins.dorametrics.dora;
 import io.jenkins.plugins.dorametrics.DoraGlobalConfiguration;
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.TestStores;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,6 +35,11 @@ class LeadTimeTest {
     void setUp() {
         store = TestStores.at(dir);
         t0 = System.currentTimeMillis() - 12 * 60 * MIN;
+    }
+
+    @AfterEach
+    void tearDown() {
+        store.close();
     }
 
     private long build(String job, int number, long start, long duration, String result, String branch) {

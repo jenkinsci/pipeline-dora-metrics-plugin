@@ -2,6 +2,7 @@ package io.jenkins.plugins.dorametrics.dora;
 
 import io.jenkins.plugins.dorametrics.store.MetricsStore;
 import io.jenkins.plugins.dorametrics.store.TestStores;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +29,11 @@ class ChangeFailureRateTest {
     void setUp() {
         store = TestStores.at(dir);
         now = System.currentTimeMillis();
+    }
+
+    @AfterEach
+    void tearDown() {
+        store.close();
     }
 
     private void builds(int count, String result) {
