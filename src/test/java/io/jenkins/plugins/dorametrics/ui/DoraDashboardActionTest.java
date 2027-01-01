@@ -365,6 +365,20 @@ class DoraDashboardActionTest {
     }
 
     @Test
+    void customDateRangePreservesLeadingZerosInYears() throws Exception {
+        WebClient wc = j.createWebClient();
+        wc.getOptions().setThrowExceptionOnScriptError(false);
+
+        HtmlPage page = wc.goTo("dora-metrics?from=0999-12-30&to=0999-12-31");
+        wc.waitForBackgroundJavaScript(10_000);
+
+        assertEquals("0999-12-30", js(page,
+                "document.getElementById('dora-from').value"));
+        assertEquals("0999-12-31", js(page,
+                "document.getElementById('dora-to').value"));
+    }
+
+    @Test
     void unusablePresetOpensOnThirtyDays() throws Exception {
         WebClient wc = j.createWebClient();
         wc.getOptions().setThrowExceptionOnScriptError(false);
